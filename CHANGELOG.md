@@ -8,6 +8,9 @@ features, PATCH for fixes. Every user-visible change is added under **Unreleased
 ## [Unreleased]
 
 ### Fixed
+- Dragging a selection above or below the terminal scrolls it (faster the farther the pointer is)
+  and the selection follows, so text that is not on the screen can be selected. Before, the
+  selection stopped at the edge of the terminal.
 - PageUp / PageDown scroll the scrollback again at the shell prompt (2.8.0 sent them to the server,
   where bash walks the command history). While a full-screen program runs (less, vim, mc, top) they
   still go to it; Shift+PageUp / Shift+PageDown always scroll.

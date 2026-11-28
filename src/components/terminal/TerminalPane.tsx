@@ -1108,7 +1108,9 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       }
     });
 
-    const getTerminalCellFromPointer = (event: MouseEvent | PointerEvent) => {
+    // `clamp`: a pointer outside the terminal (a selection drag that left it) gives the nearest
+    // edge cell instead of nothing, so the drag keeps extending the selection.
+    const getTerminalCellFromPointer = (event: MouseEvent | PointerEvent, clamp = false) => {
       const screen = container.querySelector<HTMLElement>(".xterm-screen");
 
       if (!screen || terminal.cols === 0 || terminal.rows === 0) {
@@ -1118,7 +1120,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       const screenRect = screen.getBoundingClientRect();
       const containerRect = container.getBoundingClientRect();
 
-      if (event.clientX < containerRect.left || event.clientX > containerRect.right || event.clientY < containerRect.top || event.clientY > containerRect.bottom) {
+      if (!clamp && (event.clientX < containerRect.left || event.clientX > containerRect.right || event.clientY < containerRect.top || event.clientY > containerRect.bottom)) {
         return null;
       }
 
@@ -1138,8 +1140,8 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       };
     };
 
-    const getSelectablePointFromPointer = (event: MouseEvent | PointerEvent, anchor?: TerminalSelectionPoint) => {
-      const cell = getTerminalCellFromPointer(event);
+    const getSelectablePointFromPointer = (event: MouseEvent | PointerEvent, anchor?: TerminalSelectionPoint, clamp = false) => {
+      const cell = getTerminalCellFromPointer(event, clamp);
 
       if (!cell) {
         return null;
@@ -1690,8 +1692,8 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       syncCustomSelectionRects();
     };
 
-    const getBlockPointFromPointer = (event: MouseEvent | PointerEvent): TerminalSelectionPoint | null => {
-      const cell = getTerminalCellFromPointer(event);
+    const getBlockPointFromPointer = (event: MouseEvent | PointerEvent, clamp = false): TerminalSelectionPoint | null => {
+      const cell = getTerminalCellFromPointer(event, clamp);
       return cell ? { row: terminal.buffer.active.viewportY + cell.row, column: cell.column } : null;
     };
 
@@ -1776,6 +1778,87 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       startCustomSelection({ anchor: point, focus: point });
     };
 
+    // The drag moves the selection's focus to the pointer; outside the terminal the nearest edge cell.
+    const extendSelectionToPointer = (event: MouseEvent | PointerEvent) => {
+      const currentSelection = customSelectionRef.current;
+      if (!currentSelection) {
+        return;
+      }
+
+      let next: TerminalSelectionRange | null = null;
+      if (currentSelection.block) {
+        const focus = getBlockPointFromPointer(event, true);
+        next = focus ? { ...currentSelection, focus } : null;
+      } else if (dragUnit) {
+        const point = getSelectablePointFromPointer(event, undefined, true);
+        next = point ? extendSpan(dragUnit.origin, getUnitSpan(dragUnit.unit, point)) : null;
+      } else {
+        const focus = getSelectablePointFromPointer(event, currentSelection.anchor, true);
+        next = focus ? { ...currentSelection, focus } : null;
+      }
+
+      if (!next) {
+        return;
+      }
+
+      customSelectionRef.current = next;
+      pinCustomSelection();
+      syncCustomSelectionRects();
+    };
+
+    // Dragging a selection above or below the terminal scrolls it, faster the farther the pointer is,
+    // and the selection follows, so text that is not on the screen can be selected (as in SecureCRT).
+    const autoScrollMs = 50;
+    let autoScrollTimer: number | null = null;
+    let lastDragEvent: PointerEvent | null = null;
+    const stopAutoScroll = () => {
+      if (autoScrollTimer !== null) {
+        window.clearInterval(autoScrollTimer);
+        autoScrollTimer = null;
+      }
+    };
+    const autoScrollLines = (event: MouseEvent | PointerEvent) => {
+      const screen = container.querySelector<HTMLElement>(".xterm-screen");
+      if (!screen || terminal.rows === 0) {
+        return 0;
+      }
+      const rect = screen.getBoundingClientRect();
+      const cellHeight = rect.height / terminal.rows;
+      if (!Number.isFinite(cellHeight) || cellHeight <= 0) {
+        return 0;
+      }
+      const distance = event.clientY < rect.top ? event.clientY - rect.top : event.clientY > rect.bottom ? event.clientY - rect.bottom : 0;
+      if (distance === 0) {
+        return 0;
+      }
+      // 1 line per tick right at the edge, one more for every two rows of distance, at most 20
+      const lines = Math.min(20, 1 + Math.floor(Math.abs(distance) / (cellHeight * 2)));
+      return distance < 0 ? -lines : lines;
+    };
+    const autoScrollTick = () => {
+      const event = lastDragEvent;
+      if (!isCustomSelectingRef.current || !event) {
+        stopAutoScroll();
+        return;
+      }
+      const lines = autoScrollLines(event);
+      if (lines === 0) {
+        stopAutoScroll();
+        return;
+      }
+      terminal.scrollLines(lines);
+      extendSelectionToPointer(event);
+    };
+    const updateAutoScroll = (event: PointerEvent) => {
+      lastDragEvent = event;
+      if (autoScrollLines(event) === 0) {
+        stopAutoScroll();
+      } else if (autoScrollTimer === null) {
+        autoScrollTick();
+        autoScrollTimer = window.setInterval(autoScrollTick, autoScrollMs);
+      }
+    };
+
     const handlePointerMove = (event: PointerEvent) => {
       const currentSelection = customSelectionRef.current;
 
@@ -1793,28 +1876,13 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       event.stopPropagation();
       event.stopImmediatePropagation();
 
-      let next: TerminalSelectionRange | null = null;
-      if (currentSelection.block) {
-        const focus = getBlockPointFromPointer(event);
-        next = focus ? { ...currentSelection, focus } : null;
-      } else if (dragUnit) {
-        const point = getSelectablePointFromPointer(event);
-        next = point ? extendSpan(dragUnit.origin, getUnitSpan(dragUnit.unit, point)) : null;
-      } else {
-        const focus = getSelectablePointFromPointer(event, currentSelection.anchor);
-        next = focus ? { ...currentSelection, focus } : null;
-      }
-
-      if (!next) {
-        return;
-      }
-
-      customSelectionRef.current = next;
-      pinCustomSelection();
-      syncCustomSelectionRects();
+      extendSelectionToPointer(event);
+      updateAutoScroll(event);
     };
 
     const handleMouseUp = () => {
+      stopAutoScroll();
+      lastDragEvent = null;
       if (isCustomSelectingRef.current) {
         isCustomSelectingRef.current = false;
         scheduleSelectionCopy();
@@ -2006,6 +2074,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       document.removeEventListener("pointerup", measureOnPointer, true);
       disposeSelectionMarkers();
       window.removeEventListener("blur", handleMouseUp);
+      stopAutoScroll();
       disposeData?.();
       disposeExit?.();
       syncTerminalSizeRef.current = null;
