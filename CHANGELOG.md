@@ -7,6 +7,9 @@ features, PATCH for fixes. Every user-visible change is added under **Unreleased
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-11-29
+
+
 ### Fixed
 - Dragging a selection above or below the terminal scrolls it (faster the farther the pointer is)
   and the selection follows, so text that is not on the screen can be selected. Before, the
