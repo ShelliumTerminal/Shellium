@@ -7,6 +7,9 @@ features, PATCH for fixes. Every user-visible change is added under **Unreleased
 
 ## [Unreleased]
 
+## [2.9.1] - 2026-12-02
+
+
 ### Fixed
 - Dragging the tab that is shown onto the terminal now adds it to the tab shown before it (or the
   next one) as a pane; before, only a tab in the background could be dropped into another tab.
