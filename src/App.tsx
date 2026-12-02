@@ -32,7 +32,7 @@ import ScriptBar from "./components/scripts/ScriptBar";
 import ScriptButtonManager from "./components/scripts/ScriptButtonManager";
 import ScriptButtonContextMenu from "./components/scripts/ScriptButtonContextMenu";
 import EditContextMenu from "./components/common/EditContextMenu";
-import type { ScriptButtonContextMenuState } from "./components/scripts/ScriptButtonContextMenu";
+import type { ScriptButtonAxis, ScriptButtonContextMenuState } from "./components/scripts/ScriptButtonContextMenu";
 import CloseConfirmDialog from "./components/dialogs/CloseConfirmDialog";
 import RenameTabDialog from "./components/dialogs/RenameTabDialog";
 import CredentialDialog from "./components/dialogs/CredentialDialog";
@@ -1378,9 +1378,9 @@ function App() {
     setIsScriptButtonEditorOpen(true);
   };
 
-  const handleScriptButtonContextMenu = (event: ReactMouseEvent, buttonId: string) => {
+  const handleScriptButtonContextMenu = (event: ReactMouseEvent, buttonId: string, axis: ScriptButtonAxis = "vertical") => {
     event.preventDefault();
-    setScriptButtonContextMenu({ buttonId, x: event.clientX, y: event.clientY });
+    setScriptButtonContextMenu({ buttonId, x: event.clientX, y: event.clientY, axis });
   };
 
   /** The manager's position and size are kept in the options (settings.json). */

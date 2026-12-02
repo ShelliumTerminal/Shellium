@@ -8,6 +8,7 @@ import type { ScriptButton } from "../../app/scriptButtonModel";
 import type { ScriptButtonLibraryState } from "../../app/useScriptButtonLibrary";
 import { useEscapeLayer } from "../../app/escapeLayers";
 import { useScriptButtonTooltip } from "./ScriptButtonTooltip";
+import type { ScriptButtonAxis } from "./ScriptButtonContextMenu";
 
 type ScriptBarProps = {
   library: ScriptButtonLibraryState;
@@ -17,7 +18,7 @@ type ScriptBarProps = {
   onResize(size: number): void;
   disabled: boolean;
   onRun(button: ScriptButton): void;
-  onButtonContextMenu(event: ReactMouseEvent, buttonId: string): void;
+  onButtonContextMenu(event: ReactMouseEvent, buttonId: string, axis: ScriptButtonAxis): void;
   /** The "N more" menu; the parent keeps it to block terminal input while it is open. */
   isOverflowOpen: boolean;
   onOverflowOpenChange(open: boolean): void;
@@ -223,7 +224,7 @@ export default function ScriptBar({
           title={button.showTooltip ? undefined : button.label}
           {...tooltip.bind(button, barTooltipSide)}
           onClick={() => onRun(button)}
-          onContextMenu={(event) => onButtonContextMenu(event, button.id)}
+          onContextMenu={(event) => onButtonContextMenu(event, button.id, position === "top" || position === "bottom" ? "horizontal" : "vertical")}
         >
           <span className="sh-script-dot" style={getScriptButtonStatusStyle(button.color)} aria-hidden="true" />
           <span className="sh-script-label">{button.label}</span>
@@ -258,7 +259,7 @@ export default function ScriptBar({
                     onOverflowOpenChange(false);
                     onRun(button);
                   }}
-                  onContextMenu={(event) => onButtonContextMenu(event, button.id)}
+                  onContextMenu={(event) => onButtonContextMenu(event, button.id, "vertical")}
                 >
                   <span className="sh-script-dot" style={getScriptButtonStatusStyle(button.color)} aria-hidden="true" />
                   <span className="sh-script-label">{button.label}</span>

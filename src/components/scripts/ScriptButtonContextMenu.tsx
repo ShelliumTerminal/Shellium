@@ -2,7 +2,11 @@ export type ScriptButtonContextMenuState = {
   buttonId: string;
   x: number;
   y: number;
+  /** How the buttons around it are laid out: a row (top / bottom bar) moves left / right. */
+  axis: ScriptButtonAxis;
 };
+
+export type ScriptButtonAxis = "horizontal" | "vertical";
 
 type ScriptButtonContextMenuProps = {
   menu: ScriptButtonContextMenuState;
@@ -26,10 +30,10 @@ export default function ScriptButtonContextMenu({ menu, onModify, onMoveUp, onMo
         Modify
       </button>
       <button type="button" role="menuitem" onClick={onMoveUp}>
-        Move Up
+        {menu.axis === "horizontal" ? "Move Left" : "Move Up"}
       </button>
       <button type="button" role="menuitem" onClick={onMoveDown}>
-        Move Down
+        {menu.axis === "horizontal" ? "Move Right" : "Move Down"}
       </button>
       <button type="button" role="menuitem" onClick={onRemove}>
         Remove
