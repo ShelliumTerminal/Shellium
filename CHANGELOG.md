@@ -7,6 +7,9 @@ features, PATCH for fixes. Every user-visible change is added under **Unreleased
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-02
+
+
 ### Added
 - Jump between commands: Ctrl+Up / Ctrl+Down (Cmd on a Mac) scroll to the previous / next command
   typed at a prompt (bash, sqlplus...) and flash it; nothing to set up on the server. While a
