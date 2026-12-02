@@ -7,6 +7,9 @@ features, PATCH for fixes. Every user-visible change is added under **Unreleased
 
 ## [Unreleased]
 
+## [2.9.3] - 2026-12-02
+
+
 ### Fixed
 - Right-click menu of a command button in a bar at the top or bottom offers Move Left / Move Right
   (it said Move Up / Move Down, as if the bar were vertical).
