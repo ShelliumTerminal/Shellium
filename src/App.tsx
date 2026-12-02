@@ -1778,6 +1778,7 @@ function App() {
                   onRatioChange={(splitId, ratio) => setTabsState(setSplitRatio(tabsRef.current, splitId, ratio))}
                   onResizeEnd={bumpTerminalFocus}
                   drag={tabDrag}
+                  sessions={sessions}
                   onShowSession={setActiveSessionId}
                   onDrop={handleTabDrop}
                   onPaneDrop={handlePaneDrop}

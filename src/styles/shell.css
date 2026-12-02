@@ -1861,6 +1861,52 @@
   background: var(--ui-surface-1);
 }
 
+/* while a tab is dragged: the tabs it can go into; pointing at one shows it as the drop target */
+.shellium-shell .sh-split-targets {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  max-width: calc(100% - 24px);
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-surface-1);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+  transform: translateX(-50%);
+  overflow-x: auto;
+}
+
+.shellium-shell .sh-split-targets-label {
+  flex: none;
+  padding: 0 4px 0 2px;
+  color: var(--ui-text-muted);
+  font-size: var(--ui-fs-xs, 11px);
+}
+
+.shellium-shell .sh-split-target {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  padding: 5px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-r-md, 6px);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shellium-shell .sh-split-target:hover,
+.shellium-shell .sh-split-target.is-target {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  font-weight: 600;
+}
+
 /* pane count of a split tab */
 .shellium-shell .sh-tab-panes {
   display: inline-flex;

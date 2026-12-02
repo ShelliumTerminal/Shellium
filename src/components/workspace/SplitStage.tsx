@@ -104,6 +104,8 @@ type SplitStageProps = {
   onRatioChange(splitId: string, ratio: number): void;
   onResizeEnd(): void;
   drag: TabDragState | null;
+  /** All open sessions: names the tabs a dragged tab can be dropped into. */
+  sessions: Session[];
   /** Shows the pane's tab in the stage (the drop target while a tab is dragged). */
   onShowSession(sessionId: string): void;
   onDrop(sourceTabId: string, targetSessionId: string, edge: PaneEdge): void;
@@ -117,7 +119,7 @@ type DropTarget = { sessionId: string; edge: PaneDropEdge; rect: PaneRect; allow
  * What lies over the panes of the stage: the dividers of a split tab, and while a tab is dragged in
  * the tab list, the drop zone that adds its panes to the shown tab.
  */
-export default function SplitStage({ stageRef, tabs, activeTab, layout, onRatioChange, onResizeEnd, drag, onShowSession, onDrop, onPaneDrop }: SplitStageProps) {
+export default function SplitStage({ stageRef, tabs, activeTab, layout, onRatioChange, onResizeEnd, drag, sessions, onShowSession, onDrop, onPaneDrop }: SplitStageProps) {
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const frameRef = useRef<number | null>(null);
 
@@ -179,6 +181,15 @@ export default function SplitStage({ stageRef, tabs, activeTab, layout, onRatioC
   const isPaneDrag = Boolean(drag?.paneSessionId);
   // a dragged tab drops into another tab; a dragged pane into its own tab
   const isTargetShown = Boolean(activeTab && sourceTab && (isPaneDrag ? activeTab.id === sourceTab.id : activeTab.id !== sourceTab.id));
+
+  // a dragged tab can go into any other tab: they are listed on top of the stage, pointing at one shows it
+  const targetTabs = drag && !isPaneDrag && sourceTab ? tabs.filter((tab) => tab.id !== sourceTab.id) : [];
+  const tabLabel = (tab: SessionTab) => {
+    const focused = sessions.find((session) => session.id === tab.focusedSessionId);
+    const title = focused ? getSessionTitle(focused) : "Session";
+    const panes = tabSessionIds(tab).length;
+    return panes > 1 ? `${title} +${panes - 1}` : title;
+  };
 
   const handleOverlayEnter = () => {
     if (!drag || isPaneDrag || !sourceTab || isTargetShown || !drag.returnSessionId) {
@@ -258,6 +269,27 @@ export default function SplitStage({ stageRef, tabs, activeTab, layout, onRatioC
           {dropTarget && (
             <div className={`sh-split-drop-zone${dropTarget.allowed ? "" : " refused"}`} style={paneStyle(dropTarget.rect)}>
               <span>{!dropTarget.allowed ? `At most ${MAX_PANES} panes in a tab` : dropTarget.edge === "center" ? "Drop to swap" : isPaneDrag ? "Drop to move here" : "Drop to split"}</span>
+            </div>
+          )}
+          {targetTabs.length > 0 && (
+            <div
+              className="sh-split-targets"
+              onPointerMove={(event) => {
+                event.stopPropagation();
+                setDropTarget(null);
+              }}
+              onPointerUp={(event) => event.stopPropagation()}
+            >
+              <span className="sh-split-targets-label">Into tab</span>
+              {targetTabs.map((tab) => (
+                <span
+                  key={tab.id}
+                  className={`sh-split-target${activeTab?.id === tab.id ? " is-target" : ""}`}
+                  onPointerEnter={() => onShowSession(tab.focusedSessionId)}
+                >
+                  {tabLabel(tab)}
+                </span>
+              ))}
             </div>
           )}
         </div>
