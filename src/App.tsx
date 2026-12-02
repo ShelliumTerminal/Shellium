@@ -159,6 +159,7 @@ function App() {
   const [recentConnections, setRecentConnections] = useState<RecentConnection[]>(() => loadRecentConnections());
   const [quickConnectPosition, setQuickConnectPosition] = useState<{ left: number; top: number } | null>(null);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  const previousSessionIdRef = useRef<string | null>(null);
   const terminalPaneRefs = useRef<Map<string, TerminalPaneHandle>>(new Map());
   const [terminalFocusVersion, setTerminalFocusVersion] = useState(0);
   const [tabContextMenu, setTabContextMenu] = useState<TabContextMenuState | null>(null);
@@ -228,6 +229,10 @@ function App() {
     }
   }, []);
 
+  // the session shown before the current one: where a drag of the shown tab drops it
+  if (activeSessionIdRef.current && activeSessionIdRef.current !== activeSessionId) {
+    previousSessionIdRef.current = activeSessionIdRef.current;
+  }
   activeSessionIdRef.current = activeSessionId;
   const shellStyle = { "--sh-ui-font-size": `${options.uiFontSize}px` } as CSSProperties;
   const findEnvironment = (environmentId: string | undefined) =>
@@ -1149,10 +1154,23 @@ function App() {
     refocusTerminal();
   };
 
+  /**
+   * The session whose tab a dragged tab drops into: the one shown when the drag began or, when the
+   * dragged tab is the shown one, the tab shown before it, else its neighbour in the strip.
+   */
+  const dropTargetSessionFor = (sourceTab: SessionTab): string | null => {
+    const tabs = tabsRef.current;
+    const outside = (sessionId: string | null) =>
+      sessionId && !tabSessionIds(sourceTab).includes(sessionId) && findTabOf(tabs, sessionId) ? sessionId : null;
+    const index = tabs.findIndex((tab) => tab.id === sourceTab.id);
+    const neighbour = tabs[index + 1] ?? tabs[index - 1];
+    return outside(activeSessionIdRef.current) ?? outside(previousSessionIdRef.current) ?? neighbour?.focusedSessionId ?? null;
+  };
+
   const handleTabDragStart = (sessionId: string) => {
     const sourceTab = findTabOf(tabsRef.current, sessionId);
     if (sourceTab) {
-      setTabDrag({ sourceTabId: sourceTab.id, returnSessionId: activeSessionIdRef.current });
+      setTabDrag({ sourceTabId: sourceTab.id, returnSessionId: dropTargetSessionFor(sourceTab) });
     }
   };
 
