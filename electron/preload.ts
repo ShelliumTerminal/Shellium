@@ -282,6 +282,15 @@ contextBridge.exposeInMainWorld('shellium', {
     editStart(sessionId: string, remotePath: string) {
       return ipcRenderer.invoke('sftp:editStart', sessionId, remotePath)
     },
+    editOpen(sessionId: string, remotePath: string, fallbackEncoding: string) {
+      return ipcRenderer.invoke('sftp:editOpen', sessionId, remotePath, fallbackEncoding)
+    },
+    editSave(editId: string, text: string, format: unknown, force: boolean) {
+      return ipcRenderer.invoke('sftp:editSave', editId, text, format, force)
+    },
+    editReread(editId: string, encoding: string) {
+      return ipcRenderer.invoke('sftp:editReread', editId, encoding)
+    },
     editUpload(editId: string, force: boolean) {
       return ipcRenderer.invoke('sftp:editUpload', editId, force)
     },

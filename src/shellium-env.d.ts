@@ -135,8 +135,17 @@ export type SftpConflictDecision = {
   backup?: boolean;
 };
 
+export type SftpEditEncoding = "utf-8" | "iso-8859-9" | "windows-1254" | "iso-8859-1" | "iso-8859-15" | "windows-1252" | "utf-16le" | "utf-16be";
+
+/** How the built-in editor writes a file back (electron/editDocument.ts). */
+export type SftpEditFormat = { encoding: SftpEditEncoding; bom: boolean; eol: "lf" | "crlf" };
+
+export type SftpEditDocument = SftpEditFormat & { text: string; mixedEol: boolean };
+
 export type SftpEdit = {
   id: string;
+  /** "external": local copy in the OS app (manual upload); "builtin": Shellium's editor tab. */
+  kind: "external" | "builtin";
   sessionId: string;
   remotePath: string;
   status: "open" | "changed" | "uploading" | "uploaded" | "conflict" | "error" | "closed";
@@ -470,6 +479,9 @@ declare global {
         deletePaths(sessionId: string, remotePaths: string[]): Promise<{ deleted: number }>;
         chmod(sessionId: string, remotePaths: string[], mode: number): Promise<void>;
         editStart(sessionId: string, remotePath: string): Promise<SftpEdit>;
+        editOpen(sessionId: string, remotePath: string, fallbackEncoding: string): Promise<{ edit: SftpEdit; document: SftpEditDocument }>;
+        editSave(editId: string, text: string, format: SftpEditFormat, force: boolean): Promise<SftpEdit>;
+        editReread(editId: string, encoding: SftpEditEncoding): Promise<SftpEditDocument>;
         editUpload(editId: string, force: boolean): Promise<SftpEdit>;
         editStop(editId: string): Promise<void>;
         editList(sessionId: string): Promise<SftpEdit[]>;

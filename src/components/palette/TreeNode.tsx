@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderOpen } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderOpen, Server } from "lucide-react";
+import type { CSSProperties } from "react";
 
 import { EnvironmentBadge, useEnvironment } from "../common/environments";
 import type { Folder, Host } from "./types";
@@ -18,7 +19,7 @@ export function HostRow({ host, selected, live, indent, onSelectHost, onConnectH
 
   return (
     <button
-      className={`pl-host${selected ? " selected" : ""}`}
+      className={`pl-host${selected ? " selected" : ""}${live ? " is-live-host" : ""}`}
       type="button"
       data-host-id={host.id}
       style={{ paddingLeft: indent }}
@@ -26,7 +27,11 @@ export function HostRow({ host, selected, live, indent, onSelectHost, onConnectH
       onClick={() => onSelectHost(host)}
       onDoubleClick={() => onConnectHost(host)}
     >
-      <span className={`pl-host-dot${live ? " is-live" : ""}`} aria-hidden="true" />
+      {/* a session is an item: server icon, the dot on it is green while the host has an open session */}
+      <span className="pl-host-icon" aria-hidden="true">
+        <Server size={14} />
+        <span className={`pl-host-dot${live ? " is-live" : ""}`} />
+      </span>
       <span className="pl-host-text">
         <span className="pl-host-name">{host.name}</span>
         <span className="pl-host-meta">{host.username ? `${host.username}@` : ""}{host.hostname}</span>
@@ -67,13 +72,16 @@ export default function TreeNode({
 }: TreeNodeProps) {
   const isExpanded = expandedFolders.has(folder.id);
   const hasChildren = Boolean(folder.folders?.length || folder.hosts?.length);
+  const padding = 8 + level * 16;
 
+  // A folder is a group header (strong name, colored icon, count pill; top-level ones divided like
+  // sections); its open contents get an indent guide below its caret.
   return (
-    <div className="pl-node">
+    <div className={`pl-node${level === 0 ? " pl-node-top" : ""}`}>
       <button
-        className={`pl-folder${selectedFolderId === folder.id ? " selected" : ""}`}
+        className={`pl-folder${level === 0 ? " pl-folder-top" : ""}${selectedFolderId === folder.id ? " selected" : ""}`}
         type="button"
-        style={{ paddingLeft: 8 + level * 16 }}
+        style={{ paddingLeft: padding }}
         title={folder.name}
         onClick={() => {
           onSelectFolder(folder);
@@ -89,7 +97,7 @@ export default function TreeNode({
       </button>
 
       {isExpanded && (
-        <div>
+        <div className="pl-children" style={{ "--pl-guide-x": `${padding + 6}px` } as CSSProperties}>
           {folder.folders?.map((childFolder) => (
             <TreeNode
               key={childFolder.id}

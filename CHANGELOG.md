@@ -7,6 +7,35 @@ features, PATCH for fixes. Every user-visible change is added under **Unreleased
 
 ## [Unreleased]
 
+### Added
+- Jump between commands: Ctrl+Up / Ctrl+Down (Cmd on a Mac) scroll to the previous / next command
+  typed at a prompt (bash, sqlplus...) and flash it; nothing to set up on the server. While a
+  full-screen program runs (vim, less, mc) the keys stay its own. Ctrl+Shift+A selects and copies
+  the output of that command, or of the latest one.
+- Show Timestamps (tab menu): the time each line of output began, in a column left of the text;
+  lines of the same second are dimmed. Saving the transcript then writes the times too. Options ›
+  Terminal › Show timestamps in new tabs switches it on for every new tab.
+- Broadcast (toolbar and Tools menu): what you type or paste in one of the chosen sessions goes to
+  all of them, and so do command buttons. A red strip above the terminal and a red frame around the
+  panes show it is on; a multi-line paste is reviewed once. Sessions of an environment with a
+  warning banner (Production) need an extra confirmation. Options › Terminal › Broadcast sends to:
+  the panes of the current tab (default) or every open session.
+- Built-in editor for remote files: double-click a file in SFTP (or the edit button) and it opens in
+  a tab next to Terminal / SFTP, with line numbers, Find / Replace (Ctrl+F) and undo. Ctrl+S saves
+  it to the server the safe way: temporary file, the original kept as a .bak on the first save, and
+  refused when the file changed on the server since it was opened (load the server's version, or
+  overwrite it and keep it as a .bak). The file keeps its character set (UTF-8, UTF-16, ISO-8859-9 /
+  Windows-1254 and the other single-byte sets; a non-UTF-8 file is read in the host's terminal
+  character set, else ISO-8859-9 on a Turkish system and ISO-8859-1 elsewhere) and its line ends (LF / CRLF); both can be changed in the editor's status line.
+  Files over 5 MB and binary files keep the external editor, which is still a button in the SFTP
+  toolbar.
+
+### Changed
+- Connect to host: folders and hosts are told apart at a glance. A folder is a group header (bold
+  name, colored folder icon, host count in a pill, a line between top-level folders), a host has a
+  server icon (green while it has an open session) and a lighter name, and indent guides show what
+  is inside which folder.
+
 ## [2.8.1] - 2026-11-29
 
 

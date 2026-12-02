@@ -16,6 +16,8 @@ import {
   transferStream,
 } from "./terminalSsh";
 import type { SftpClient, SftpFileAttributes, SftpTransferController } from "./terminalSsh";
+import { MAX_BUILTIN_EDIT_BYTES, encodeDocument, isEditEncoding, readDocument, rereadDocument } from "./editDocument";
+import type { EditDocument, EditEncoding, EditFormat } from "./editDocument";
 
 /**
  * SFTP transfer queue, conflict handling, recursive delete, chmod and editing remote files.
@@ -252,6 +254,35 @@ export function registerSftpJobHandlers() {
       throw new Error("Invalid edit request.");
     }
     return startEdit(event.sender, sessionId, remotePath);
+  });
+
+  // The built-in editor (a tab next to Terminal / SFTP): open returns the text, save uploads it.
+  ipcMain.handle("sftp:editOpen", async (event, sessionId: unknown, remotePath: unknown, fallbackEncoding: unknown) => {
+    if (typeof sessionId !== "string" || typeof remotePath !== "string") {
+      throw new Error("Invalid edit request.");
+    }
+    return openBuiltinEdit(event.sender, sessionId, remotePath, isEditEncoding(fallbackEncoding) ? fallbackEncoding : "utf-8");
+  });
+
+  ipcMain.handle("sftp:editSave", async (_event, editId: unknown, text: unknown, format: unknown, force: unknown) => {
+    const edit = typeof editId === "string" ? edits.get(editId) : undefined;
+    if (!edit || edit.kind !== "builtin") {
+      throw new Error("That file is no longer open for editing.");
+    }
+    if (typeof text !== "string") {
+      throw new Error("Invalid edit request.");
+    }
+    return saveBuiltinEdit(edit, text, parseEditFormat(format, edit), force === true);
+  });
+
+  ipcMain.handle("sftp:editReread", async (_event, editId: unknown, encoding: unknown) => {
+    const edit = typeof editId === "string" ? edits.get(editId) : undefined;
+    if (!edit || edit.kind !== "builtin" || !isEditEncoding(encoding)) {
+      throw new Error("That file is no longer open for editing.");
+    }
+    const document = rereadDocument(await fs.readFile(edit.localPath), encoding);
+    edit.format = { encoding: document.encoding, bom: document.bom, eol: document.eol };
+    return document;
   });
 
   ipcMain.handle("sftp:editUpload", async (_event, editId: unknown, force: unknown) => {
@@ -952,6 +983,8 @@ function requireDeletable(remotePath: string) {
 
 type Edit = {
   id: string;
+  /** "external": a local copy opened in the OS app, uploaded by hand; "builtin": Shellium's editor tab. */
+  kind: "external" | "builtin";
   sessionId: string;
   sender: WebContents;
   remotePath: string;
@@ -964,6 +997,8 @@ type Edit = {
   message?: string;
   backedUp: boolean;
   timer?: ReturnType<typeof setInterval>;
+  /** builtin: how the text is written back (character set, byte order mark, line ends). */
+  format?: EditFormat;
 };
 
 const edits = new Map<string, Edit>();
@@ -981,7 +1016,7 @@ function removeEditRoot() {
 }
 
 function editView(edit: Edit) {
-  return { id: edit.id, sessionId: edit.sessionId, remotePath: edit.remotePath, status: edit.status, message: edit.message };
+  return { id: edit.id, kind: edit.kind, sessionId: edit.sessionId, remotePath: edit.remotePath, status: edit.status, message: edit.message };
 }
 
 function publishEdit(edit: Edit) {
@@ -992,32 +1027,17 @@ function publishEdit(edit: Edit) {
 
 async function startEdit(sender: WebContents, sessionId: string, remotePath: string) {
   const existing = [...edits.values()].find((edit) => edit.sessionId === sessionId && edit.remotePath === remotePath);
+  if (existing?.kind === "builtin") {
+    throw new Error("This file is open in Shellium's editor - close that tab first.");
+  }
   if (existing) {
     await shell.openPath(existing.localPath);
     return editView(existing);
   }
-  const sftp = getSftpSession(sessionId).sftp;
-  const attrs = await stat(sftp, remotePath);
-  if (getSftpEntryType(attrs) !== "file") {
-    throw new Error("Only files can be edited.");
-  }
-  if (attrs.size > MAX_EDIT_BYTES) {
-    throw new Error("The file is larger than 50 MB - download it instead.");
-  }
-  const id = randomUUID();
-  const dir = path.join(editRoot(), id);
-  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  const localPath = path.join(dir, safeLocalName(path.posix.basename(remotePath)));
-  const controller = { canceled: false, cancel() { this.canceled = true; } };
-  await transferStream(sftp.createReadStream(remotePath), createWriteStream(localPath, { mode: 0o600 }), attrs.size,
-    undefined, "SFTP download error", controller);
-  const local = await fs.stat(localPath);
-  const edit: Edit = { id, sessionId, sender, remotePath, localPath, dir, remoteMtime: attrs.mtime, remoteSize: attrs.size,
-    localMtime: local.mtimeMs, status: "open", backedUp: false };
-  edits.set(id, edit);
+  const edit = await downloadForEdit(sender, sessionId, remotePath, "external", MAX_EDIT_BYTES);
   // Editors often replace the file rather than write into it, so poll the time stamp.
   edit.timer = setInterval(() => {
-    fs.stat(localPath).then((stats) => {
+    fs.stat(edit.localPath).then((stats) => {
       if (stats.mtimeMs !== edit.localMtime && edit.status !== "uploading") {
         edit.localMtime = stats.mtimeMs;
         edit.status = "changed";
@@ -1026,7 +1046,7 @@ async function startEdit(sender: WebContents, sessionId: string, remotePath: str
       }
     }).catch(() => undefined);
   }, 1000);
-  const opened = await shell.openPath(localPath);
+  const opened = await shell.openPath(edit.localPath);
   if (opened) {
     await stopEdit(edit);
     throw new Error(`Could not open an editor: ${opened}`);
@@ -1076,6 +1096,79 @@ async function uploadEdit(edit: Edit, force: boolean) {
   }
   publishEdit(edit);
   return editView(edit);
+}
+
+/** Copies the remote file into a private temporary folder; the edit is registered but not published. */
+async function downloadForEdit(sender: WebContents, sessionId: string, remotePath: string, kind: Edit["kind"], maxBytes: number) {
+  const sftp = getSftpSession(sessionId).sftp;
+  const attrs = await stat(sftp, remotePath);
+  if (getSftpEntryType(attrs) !== "file") {
+    throw new Error("Only files can be edited.");
+  }
+  if (attrs.size > maxBytes) {
+    throw new Error(kind === "builtin"
+      ? `The file is larger than ${maxBytes / 1024 / 1024} MB - open it in an external editor instead.`
+      : "The file is larger than 50 MB - download it instead.");
+  }
+  const id = randomUUID();
+  const dir = path.join(editRoot(), id);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const localPath = path.join(dir, safeLocalName(path.posix.basename(remotePath)));
+  const controller = { canceled: false, cancel() { this.canceled = true; } };
+  await transferStream(sftp.createReadStream(remotePath), createWriteStream(localPath, { mode: 0o600 }), attrs.size,
+    undefined, "SFTP download error", controller);
+  const local = await fs.stat(localPath);
+  const edit: Edit = { id, kind, sessionId, sender, remotePath, localPath, dir, remoteMtime: attrs.mtime, remoteSize: attrs.size,
+    localMtime: local.mtimeMs, status: "open", backedUp: false };
+  edits.set(id, edit);
+  return edit;
+}
+
+/**
+ * Opens a file in the built-in editor: its text, character set and line ends. A file already open
+ * in it (another tab of the same session) returns that edit again; one open in an external editor is
+ * refused, so two copies never race.
+ */
+async function openBuiltinEdit(sender: WebContents, sessionId: string, remotePath: string, fallback: EditEncoding): Promise<{ edit: ReturnType<typeof editView>; document: EditDocument }> {
+  const existing = [...edits.values()].find((edit) => edit.sessionId === sessionId && edit.remotePath === remotePath);
+  if (existing?.kind === "external") {
+    throw new Error("This file is open in an external editor - stop that edit first (the bar above the file list).");
+  }
+  if (existing) {
+    const bytes = await fs.readFile(existing.localPath);
+    const document = existing.format ? rereadDocument(bytes, existing.format.encoding) : readDocument(bytes, fallback);
+    return { edit: editView(existing), document };
+  }
+  const edit = await downloadForEdit(sender, sessionId, remotePath, "builtin", MAX_BUILTIN_EDIT_BYTES);
+  try {
+    const document = readDocument(await fs.readFile(edit.localPath), fallback);
+    edit.format = { encoding: document.encoding, bom: document.bom, eol: document.eol };
+    publishEdit(edit);
+    return { edit: editView(edit), document };
+  } catch (error) {
+    await stopEdit(edit);
+    throw error;
+  }
+}
+
+/** Writes the editor's text into the local copy in the file's format, then uploads it (uploadEdit). */
+async function saveBuiltinEdit(edit: Edit, text: string, format: EditFormat, force: boolean) {
+  const bytes = encodeDocument(text, format);
+  await fs.writeFile(edit.localPath, bytes, { mode: 0o600 });
+  edit.format = format;
+  edit.localMtime = (await fs.stat(edit.localPath)).mtimeMs;
+  edit.status = "changed";
+  return uploadEdit(edit, force);
+}
+
+function parseEditFormat(value: unknown, edit: Edit): EditFormat {
+  const raw = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+  const current = edit.format ?? { encoding: "utf-8", bom: false, eol: "lf" };
+  return {
+    encoding: isEditEncoding(raw.encoding) ? raw.encoding : current.encoding,
+    bom: typeof raw.bom === "boolean" ? raw.bom : current.bom,
+    eol: raw.eol === "crlf" || raw.eol === "lf" ? raw.eol : current.eol,
+  };
 }
 
 async function stopEdit(edit: Edit) {

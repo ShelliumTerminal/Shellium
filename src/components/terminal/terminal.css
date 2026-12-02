@@ -252,3 +252,44 @@
   background: #eef4fb;
   color: #102033;
 }
+/* Show Timestamps (tab menu): a column of times left of the text, one per line of output. */
+.terminal-viewport-shell.terminal-has-stamps {
+  padding-left: var(--sh-stamp-w);
+}
+
+.terminal-stamps {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.terminal-stamps span {
+  position: absolute;
+  display: block;
+  text-align: right;
+  white-space: nowrap;
+  opacity: 0.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the same time as the line above */
+.terminal-stamps span.terminal-stamp-repeat {
+  opacity: 0.2;
+}
+
+/* Ctrl+Up / Ctrl+Down: the command jumped to lights up for a moment. */
+.terminal-jump-flash {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  background: var(--ui-accent, #3b82f6);
+  border-left: 3px solid var(--ui-accent, #3b82f6);
+  animation: terminal-jump-flash 1.1s ease-out forwards;
+}
+
+@keyframes terminal-jump-flash {
+  from { opacity: 0.38; }
+  to { opacity: 0; }
+}

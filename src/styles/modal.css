@@ -452,3 +452,70 @@
   margin: 0;
   font-size: var(--ui-fs-sm);
 }
+
+/* ---------------------------------------------------------------- broadcast dialog */
+.shellium-shell .bc-scope {
+  margin: 0 0 8px;
+  color: var(--ui-text-strong);
+  font-weight: 600;
+}
+
+.shellium-shell .bc-scope span {
+  color: var(--ui-text-faint);
+  font-weight: 400;
+}
+
+.shellium-shell .bc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  margin: 0 0 10px;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-r);
+  list-style: none;
+}
+
+.shellium-shell .bc-item {
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: var(--ui-r-sm);
+}
+
+.shellium-shell .bc-item:hover {
+  background: var(--ui-surface-3);
+}
+
+.shellium-shell .bc-item-name {
+  flex: none;
+  color: var(--ui-text-strong);
+  font-weight: 500;
+}
+
+.shellium-shell .bc-item-host {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shellium-shell .bc-item-you {
+  flex: none;
+  color: var(--ui-text-faint);
+  font-size: var(--ui-fs-xs);
+}
+
+.shellium-shell .bc-warn .md-check {
+  align-items: flex-start;
+  color: var(--ui-danger);
+}
+
+.shellium-shell .bc-warn input {
+  margin-top: 2px;
+}

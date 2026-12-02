@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
-  Download, FilePen, FolderOpen, FolderPlus, FolderUp, HardDrive, KeyRound, PanelLeft, Pencil, Server, Trash2, Upload, X,
+  Download, FilePen, FolderOpen, FolderPlus, FolderUp, HardDrive, KeyRound, PanelLeft, Pencil, Server, SquareArrowOutUpRight, Trash2, Upload, X,
 } from "lucide-react";
 import type { Session } from "../palette/types";
 import type { SftpEdit, SftpJob } from "../../shellium-env";
@@ -71,13 +71,15 @@ type SftpBrowserProps = {
   onActivityChange(activity: SftpActivity): void;
   /** A path Ctrl+clicked in the terminal: a folder opens, a file is selected in its folder (seq: each click). */
   reveal?: { path: string; seq: number } | null;
+  /** Open a file in Shellium's editor (a tab next to Terminal / SFTP); rejects with the reason. */
+  onOpenEditor(remotePath: string): Promise<void>;
 };
 
 /**
  * Local and remote file panes with a transfer queue. Transfers, conflict checks, recursive delete,
  * chmod and editing run in the main process (electron/sftpJobs.ts); this only drives them.
  */
-export default function SftpBrowser({ session, hidden, onActivityChange, reveal }: SftpBrowserProps) {
+export default function SftpBrowser({ session, hidden, onActivityChange, reveal, onOpenEditor }: SftpBrowserProps) {
   const [remote, setRemote] = useState<PaneState>(emptyPane);
   const [local, setLocal] = useState<PaneState>(emptyPane);
   const [jobs, setJobs] = useState<SftpJob[]>([]);
@@ -249,7 +251,8 @@ export default function SftpBrowser({ session, hidden, onActivityChange, reveal 
 
   useEffect(() => {
     const running = jobs.find((job) => !["done", "error", "canceled"].includes(job.status));
-    const unsavedEdits = edits.filter((edit) => ["changed", "uploading", "conflict", "error"].includes(edit.status)).length;
+    // built-in editor tabs count their unsaved changes themselves (TerminalPane)
+    const unsavedEdits = edits.filter((edit) => edit.kind !== "builtin" && ["changed", "uploading", "conflict", "error"].includes(edit.status)).length;
     onActivityChange(running
       ? { active: true, direction: running.direction, fileName: running.label, unsavedEdits }
       : { active: false, unsavedEdits });
@@ -292,7 +295,18 @@ export default function SftpBrowser({ session, hidden, onActivityChange, reveal 
     });
   };
 
+  // Double click / Edit: Shellium's editor. Too big or binary files say so and keep the external editor.
   const openEdit = (entry: PaneEntry) => {
+    if (entry.type === "directory") {
+      return;
+    }
+    setRemote((current) => ({ ...current, message: `Opening ${entry.name}...` }));
+    onOpenEditor(entry.path)
+      .then(() => setRemote((current) => ({ ...current, message: "" })))
+      .catch((error) => setRemote((current) => ({ ...current, status: "error", message: errorText(error) })));
+  };
+
+  const openExternalEdit = (entry: PaneEntry) => {
     if (!api || entry.type === "directory") {
       return;
     }
@@ -409,9 +423,9 @@ export default function SftpBrowser({ session, hidden, onActivityChange, reveal 
 
   return (
     <section className="ft-panel" aria-label="SFTP file browser" hidden={hidden}>
-      {edits.length > 0 && (
+      {edits.some((edit) => edit.kind !== "builtin") && (
         <div className="ft-edits" aria-label="Files open for editing">
-          {edits.map((edit) => (
+          {edits.filter((edit) => edit.kind !== "builtin").map((edit) => (
             <div key={edit.id} className={`ft-edit ft-edit-${edit.status}`}>
               <FilePen aria-hidden="true" size={14} />
               <span className="ft-mono ft-edit-path" title={edit.remotePath}>{edit.remotePath}</span>
@@ -527,8 +541,13 @@ export default function SftpBrowser({ session, hidden, onActivityChange, reveal 
                 <Pencil aria-hidden="true" size={15} />
               </button>
               <button type="button" className="ft-tool" onClick={() => single && openEdit(single)}
-                disabled={!single || single.type === "directory" || remoteBusy} title="Edit in your editor (double click)" aria-label="Edit selected file">
+                disabled={!single || single.type === "directory" || remoteBusy} title="Edit in Shellium (double click)" aria-label="Edit selected file">
                 <FilePen aria-hidden="true" size={15} />
+              </button>
+              <button type="button" className="ft-tool" onClick={() => single && openExternalEdit(single)}
+                disabled={!single || single.type === "directory" || remoteBusy}
+                title="Edit in your own editor (the app Windows opens this file type with); upload by hand" aria-label="Edit selected file in an external editor">
+                <SquareArrowOutUpRight aria-hidden="true" size={15} />
               </button>
               <button type="button" className="ft-tool" onClick={() => setChmod({ entries: selectedRemote, error: null, busy: false })}
                 disabled={selectedRemote.length === 0 || remoteBusy} title="Permissions (chmod)" aria-label="Change permissions">

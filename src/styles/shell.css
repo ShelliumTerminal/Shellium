@@ -1353,6 +1353,15 @@
   inset: var(--sh-term-pad-y) var(--sh-term-pad-x);
 }
 
+/* Show Timestamps: the column sits in front of the text, so the text starts further right */
+.shellium-shell .sh-modern .terminal-viewport-shell.terminal-has-stamps {
+  padding-left: calc(var(--sh-term-pad-x) + var(--sh-stamp-w)) !important;
+}
+
+.shellium-shell .sh-modern .terminal-has-stamps .terminal-custom-selection {
+  left: calc(var(--sh-term-pad-x) + var(--sh-stamp-w));
+}
+
 /* ---------------------------------------------------------------- environments
    Badge primitive (.sh-env) lives in tokens.css. Tabs of an environment with the
    warning banner switched on get a stripe in its color; the active session of such an
@@ -1877,4 +1886,73 @@
 .sh-dragging-pane * {
   cursor: grabbing !important;
   user-select: none !important;
+}
+
+/* ---------------------------------------------------------------- broadcast
+   Typing goes to several sessions at once (App.tsx broadcastIds): a red toolbar button, a
+   red strip above the stage and a red frame around every pane that takes part. */
+.shellium-shell .sh-tool-broadcast.is-broadcasting {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+}
+
+.shellium-shell .sh-bc-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 16px 0;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+  font-size: var(--ui-fs-sm);
+}
+
+.shellium-shell .sh-bc-banner strong {
+  flex: none;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.shellium-shell .sh-bc-banner span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shellium-shell .sh-bc-banner .sh-bc-stop {
+  flex: none;
+  height: 24px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-danger-solid);
+  color: #fff;
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+}
+
+.shellium-shell .sh-bc-banner .sh-bc-stop:hover {
+  filter: brightness(1.1);
+}
+
+.shellium-shell .sh-main > .sh-bc-banner + .sh-main-body {
+  padding-top: 10px;
+}
+
+.shellium-shell .sh-env-banner + .sh-bc-banner {
+  margin-top: 6px;
+}
+
+.shellium-shell .sh-modern .sh-surface.sh-surface-broadcast,
+.shellium-shell .sh-modern .sh-surface.sh-surface-broadcast.sh-surface-focused {
+  border-color: var(--ui-danger);
+  box-shadow: 0 0 0 1px var(--ui-danger-border);
 }

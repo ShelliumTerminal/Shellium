@@ -1,4 +1,4 @@
-import { Check, Circle, Clipboard, Copy, FolderOpen, Lock, Moon, Search, SearchCode, Settings, Shield, ShieldCheck, Square, SquareChevronRight, Sun } from "lucide-react";
+import { Check, Circle, Clipboard, Copy, FolderOpen, Lock, Moon, RadioTower, Search, SearchCode, Settings, Shield, ShieldCheck, Square, SquareChevronRight, Sun } from "lucide-react";
 import type { SessionProtection } from "../palette/types";
 import type { ThemeMode } from "../../app/appOptions";
 import { useEscapeLayer } from "../../app/escapeLayers";
@@ -28,6 +28,8 @@ export type AppTitleBarActions = {
   /** Protect the active tab (tmux / screen on the server), or switch that off. */
   toggleProtection(): void;
   toggleProtectNewSessions(): void;
+  /** Start a broadcast (choose the sessions), or stop the running one. */
+  toggleBroadcast(): void;
 };
 
 type AppTitleBarProps = {
@@ -44,6 +46,8 @@ type AppTitleBarProps = {
   activeProtection: SessionProtection | null;
   canProtect: boolean;
   protectNewSessions: boolean;
+  /** Sessions in the running broadcast (0: none). */
+  broadcastCount: number;
 };
 
 /** Brand, application menus, host search and the toolbar on the right. */
@@ -60,6 +64,7 @@ export default function AppTitleBar({
   activeProtection,
   canProtect,
   protectNewSessions,
+  broadcastCount,
 }: AppTitleBarProps) {
   useEscapeLayer(() => onOpenMenuChange(null), openMenu !== null);
   const toggleMenu = (menuId: AppMenuId) => onOpenMenuChange(openMenu === menuId ? null : menuId);
@@ -132,6 +137,9 @@ export default function AppTitleBar({
                   <span className="sh-menu-check-mark" aria-hidden="true">{protectNewSessions && <Check size={13} />}</span>
                   Protect New Sessions
                 </button>
+                <button type="button" disabled={!broadcastCount && !hasActiveSession} onClick={() => run(actions.toggleBroadcast)}>
+                  {broadcastCount ? "Stop Broadcast" : "Broadcast Input..."}
+                </button>
                 <div className="sh-menu-separator" aria-hidden="true" />
                 <button type="button" onClick={() => run(actions.manageButtons)}>Command Manager...</button>
                 <button type="button" onClick={() => run(actions.options)}>Options...</button>
@@ -197,6 +205,18 @@ export default function AppTitleBar({
           >
             {activeProtection ? <ShieldCheck size={15} /> : <Shield size={15} />}
             {activeProtection ? "Protected" : "Protect"}
+          </button>
+          <button
+            type="button"
+            className={"sh-tool sh-tool-broadcast" + (broadcastCount ? " is-broadcasting" : "")}
+            onClick={actions.toggleBroadcast}
+            disabled={!broadcastCount && !hasActiveSession}
+            title={broadcastCount
+              ? `Broadcasting: what you type in one of the ${broadcastCount} sessions goes to all of them. Click to stop.`
+              : "Broadcast: send what you type to several sessions at once (choose them next)"}
+          >
+            <RadioTower size={15} />
+            {broadcastCount ? `Broadcasting (${broadcastCount})` : "Broadcast"}
           </button>
           {protectNewSessions && (
             <button

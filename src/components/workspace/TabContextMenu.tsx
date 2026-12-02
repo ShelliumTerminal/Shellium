@@ -25,13 +25,14 @@ type TabContextMenuProps = {
   onReconnect(): void;
   onToggleProtection(): void;
   onToggleNotifyWhenDone(): void;
+  onToggleTimestamps(): void;
   onDisconnect(): void;
   onClose(): void;
   onCloseOthers(): void;
 };
 
 /** Right-click menu of a session tab, or of one pane of a split tab (its title row). */
-export default function TabContextMenu({ menu, session, tabCount, paneCount, maxPanes, onSplitRight, onSplitDown, onSplitWithSession, onMoveToNewTab, onCloseTab, onRename, onDuplicate, onReconnect, onToggleProtection, onToggleNotifyWhenDone, onDisconnect, onClose, onCloseOthers }: TabContextMenuProps) {
+export default function TabContextMenu({ menu, session, tabCount, paneCount, maxPanes, onSplitRight, onSplitDown, onSplitWithSession, onMoveToNewTab, onCloseTab, onRename, onDuplicate, onReconnect, onToggleProtection, onToggleNotifyWhenDone, onToggleTimestamps, onDisconnect, onClose, onCloseOthers }: TabContextMenuProps) {
   const isSplit = paneCount > 1;
   const canSplit = paneCount < maxPanes;
   const splitTitle = canSplit ? undefined : `At most ${maxPanes} panes in a tab`;
@@ -80,6 +81,15 @@ export default function TabContextMenu({ menu, session, tabCount, paneCount, max
         onClick={onToggleNotifyWhenDone}
       >
         {session.notifyWhenDone ? "\u2713 Notify When Done" : "Notify When Done"}
+      </button>
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={Boolean(session.showTimestamps)}
+        title="The time each line of output began, left of the text"
+        onClick={onToggleTimestamps}
+      >
+        {session.showTimestamps ? "\u2713 Show Timestamps" : "Show Timestamps"}
       </button>
       <button type="button" role="menuitem" disabled={session.status === "disconnected"} onClick={onDisconnect}>
         Disconnect

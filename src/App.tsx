@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import { ShieldAlert } from "lucide-react";
+import { RadioTower, ShieldAlert } from "lucide-react";
 import { formatDuration } from "./app/formatDuration";
 
 import ConnectionPalette from "./components/palette/ConnectionPalette";
@@ -38,6 +38,7 @@ import RenameTabDialog from "./components/dialogs/RenameTabDialog";
 import CredentialDialog from "./components/dialogs/CredentialDialog";
 import type { CredentialPromptState } from "./components/dialogs/CredentialDialog";
 import TerminalFontDialog from "./components/dialogs/TerminalFontDialog";
+import BroadcastDialog from "./components/dialogs/BroadcastDialog";
 import { TransferWizard } from "./components/transfer/TransferWizard";
 import type { ConnectionPrompt, ConnectionPromptDecision } from "./shellium-env";
 import { areDialogFramesEqual, defaultOptions, loadLegacyOptions, normalizeAppOptions } from "./app/appOptions";
@@ -79,6 +80,8 @@ function isEditableTarget(target: EventTarget | null) {
  * The application shell: sessions and tabs, options, and which dialog is open. The parts live in
  * components/ (workspace, options, scripts, dialogs, security) and the models / hooks in app/.
  */
+const noBroadcast: string[] = [];
+
 function App() {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   /** The Options tab is open (it stays open while another tab is shown). */
@@ -127,6 +130,24 @@ function App() {
   const visibleSessionIds = useMemo(() => (activeTab ? tabSessionIds(activeTab) : []), [activeTab]);
   const visibleSessionIdsRef = useRef<string[]>(visibleSessionIds);
   visibleSessionIdsRef.current = visibleSessionIds;
+  /**
+   * Broadcast: what is typed or pasted in one of these sessions goes to all of them (each pane sends
+   * to the others itself, see TerminalPane `broadcastTo`). null: no broadcast.
+   */
+  const [broadcastIds, setBroadcastIds] = useState<string[] | null>(null);
+  const [isBroadcastDialogOpen, setIsBroadcastDialogOpen] = useState(false);
+  // A session that closes or loses its connection leaves the broadcast; with one left it ends.
+  useEffect(() => {
+    if (!broadcastIds) {
+      return;
+    }
+    const remaining = broadcastIds.filter((id) => sessions.some((session) => session.id === id && session.status === "connected"));
+    if (remaining.length < 2) {
+      setBroadcastIds(null);
+    } else if (remaining.length !== broadcastIds.length) {
+      setBroadcastIds(remaining);
+    }
+  }, [broadcastIds, sessions]);
   /** "Split with Session…": the next session opened from the palette goes next to this pane. */
   const pendingSplitRef = useRef<{ sessionId: string; edge: PaneEdge } | null>(null);
   const [tabDrag, setTabDrag] = useState<TabDragState | null>(null);
@@ -212,7 +233,7 @@ function App() {
   const findEnvironment = (environmentId: string | undefined) =>
     environmentId ? options.environments.find((environment) => environment.id === environmentId) ?? null : null;
   const isSecurityGateVisible = security.isStatusLoading || security.isSetupRequired || security.isLocked;
-  const isTerminalInteractionBlocked = !canUseSecureData || isPaletteOpen || Boolean(renameTab) || Boolean(pendingClose) || Boolean(fontDialog) || Boolean(credentialPrompt) || Boolean(transferWizard) || isScriptButtonEditorOpen || Boolean(scriptButtonContextMenu) || isScriptButtonOverflowMenuOpen || isAboutOpen || connectionPrompts.length > 0;
+  const isTerminalInteractionBlocked = !canUseSecureData || isBroadcastDialogOpen || isPaletteOpen || Boolean(renameTab) || Boolean(pendingClose) || Boolean(fontDialog) || Boolean(credentialPrompt) || Boolean(transferWizard) || isScriptButtonEditorOpen || Boolean(scriptButtonContextMenu) || isScriptButtonOverflowMenuOpen || isAboutOpen || connectionPrompts.length > 0;
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? null;
   const activeEnvironment = activeSession ? findEnvironment(activeSession.host.environmentId) : null;
 
@@ -510,6 +531,7 @@ function App() {
     reconnectToken: 0,
     hasUnreadActivity: false,
     protectOnConnect: options.protectNewSessions,
+    showTimestamps: options.terminalTimestamps,
   });
 
   /**
@@ -735,6 +757,12 @@ function App() {
     setTabContextMenu(null);
     setSessions((current) => current.map((item) =>
       item.id === sessionId ? { ...item, notifyWhenDone: !item.notifyWhenDone, isDone: false } : item));
+  };
+
+  const handleToggleTimestamps = (sessionId: string) => {
+    setTabContextMenu(null);
+    setSessions((current) => current.map((item) =>
+      item.id === sessionId ? { ...item, showTimestamps: !item.showTimestamps } : item));
   };
 
   const handleProtectionChange = useCallback((sessionId: string, protection: SessionProtection | null) => {
@@ -1285,14 +1313,48 @@ function App() {
       return;
     }
 
-    const sessionId = activeSession.id;
+    // a running broadcast that includes this session: the command goes to each of its sessions
+    const sessionIds = broadcastIds?.includes(activeSession.id) ? broadcastIds : [activeSession.id];
 
-    // line by line in the main process, each line after the server answered (sendScript)
-    const pane = terminalPaneRefs.current.get(sessionId);
-    pane?.beginScript();
-    void window.shellium?.terminal.sendScript(sessionId, sendParts).catch(() => undefined).finally(() => pane?.endScript());
+    for (const sessionId of sessionIds) {
+      // line by line in the main process, each line after the server answered (sendScript)
+      const pane = terminalPaneRefs.current.get(sessionId);
+      pane?.beginScript();
+      void window.shellium?.terminal.sendScript(sessionId, sendParts).catch(() => undefined).finally(() => pane?.endScript());
+    }
     setTerminalFocusVersion((current) => current + 1);
   };
+
+  /** Sessions a new broadcast may include (Options > Terminal > Broadcast sends to), connected ones only. */
+  const broadcastCandidates = (() => {
+    if (!activeSession) {
+      return [];
+    }
+    const ids = options.broadcastScope === "all" ? tabs.flatMap(tabSessionIds) : visibleSessionIds;
+    return ids
+      .map((id) => sessions.find((session) => session.id === id))
+      .filter((session): session is Session => Boolean(session && session.status === "connected"));
+  })();
+
+  const handleToggleBroadcast = () => {
+    if (broadcastIds) {
+      setBroadcastIds(null);
+      setTerminalFocusVersion((current) => current + 1);
+      return;
+    }
+    if (activeSession) {
+      setIsBroadcastDialogOpen(true);
+    }
+  };
+
+  const handleStartBroadcast = (sessionIds: string[]) => {
+    setIsBroadcastDialogOpen(false);
+    setBroadcastIds(sessionIds.length >= 2 ? sessionIds : null);
+    setTerminalFocusVersion((current) => current + 1);
+  };
+  const broadcastSessions = broadcastIds
+    ? broadcastIds.map((id) => sessions.find((session) => session.id === id)).filter((session): session is Session => Boolean(session))
+    : [];
 
   const openScriptButtonEditor = () => {
     setIsScriptButtonEditorOpen(true);
@@ -1517,11 +1579,25 @@ function App() {
           sendFeedback: () => void openSupportMail("feedback"),
           toggleProtection: () => activeSessionId && handleToggleProtection(activeSessionId),
           toggleProtectNewSessions: () => setOptions((current) => ({ ...current, protectNewSessions: !current.protectNewSessions })),
+          toggleBroadcast: handleToggleBroadcast,
         }}
         activeProtection={activeSession?.protection ?? null}
         canProtect={activeSession?.status === "connected"}
         protectNewSessions={options.protectNewSessions}
+        broadcastCount={broadcastIds?.length ?? 0}
       />
+      {isBroadcastDialogOpen && activeSession && (
+        <BroadcastDialog
+          candidates={broadcastCandidates}
+          sourceId={activeSession.id}
+          scope={options.broadcastScope}
+          onStart={handleStartBroadcast}
+          onCancel={() => {
+            setIsBroadcastDialogOpen(false);
+            setTerminalFocusVersion((current) => current + 1);
+          }}
+        />
+      )}
       {tabContextMenu && contextSession && (
         <TabContextMenu
           menu={tabContextMenu}
@@ -1539,6 +1615,7 @@ function App() {
           onReconnect={() => handleReconnectSession(tabContextMenu.sessionId)}
           onToggleProtection={() => handleToggleProtection(tabContextMenu.sessionId)}
           onToggleNotifyWhenDone={() => handleToggleNotifyWhenDone(tabContextMenu.sessionId)}
+          onToggleTimestamps={() => handleToggleTimestamps(tabContextMenu.sessionId)}
           onDisconnect={() => handleDisconnectSession(tabContextMenu.sessionId)}
           onClose={() => handleCloseSession(tabContextMenu.sessionId)}
           onCloseOthers={() => handleCloseOtherSessions(tabContextMenu.sessionId)}
@@ -1584,6 +1661,22 @@ function App() {
                 <span>Commands in this session run on a {activeEnvironment.name.toLowerCase()} system.</span>
               </div>
             )}
+            {broadcastIds && (
+              <div className="sh-bc-banner" role="status">
+                <RadioTower size={15} aria-hidden="true" />
+                <strong>Broadcast</strong>
+                <span>
+                  {activeSessionId && broadcastIds.includes(activeSessionId)
+                    ? `What you type here also goes to ${broadcastIds.length - 1} other session${broadcastIds.length === 2 ? "" : "s"}: `
+                    : `Typing in one of these ${broadcastIds.length} sessions goes to all of them: `}
+                  {broadcastSessions
+                    .filter((session) => session.id !== activeSessionId || !broadcastIds.includes(activeSessionId))
+                    .map((session) => getSessionTitle(session))
+                    .join(", ")}
+                </span>
+                <button type="button" className="sh-bc-stop" onClick={handleToggleBroadcast}>Stop</button>
+              </div>
+            )}
             <div className={`sh-main-body sh-body-bar-${options.scriptButtonBarPosition}${activeSession ? "" : " sh-main-body-home"}`}>
               {activeSession && (
                 <ScriptBar
@@ -1604,7 +1697,7 @@ function App() {
                   return (
                   <section
                     key={session.id}
-                    className={"sh-surface" + (paneRect ? " sh-surface-pane" : "") + (paneRect && session.id === activeSessionId ? " sh-surface-focused" : "")}
+                    className={"sh-surface" + (paneRect ? " sh-surface-pane" : "") + (paneRect && session.id === activeSessionId ? " sh-surface-focused" : "") + (broadcastIds?.includes(session.id) ? " sh-surface-broadcast" : "")}
                     data-pane-session={session.id}
                     hidden={!visibleSessionIds.includes(session.id)}
                     style={paneRect ? paneStyle(paneRect) : undefined}
@@ -1638,6 +1731,7 @@ function App() {
                       keepFullScreenOutput={options.terminalKeepFullScreenOutput}
                       backspaceKey={session.host.terminal?.backspace ?? options.terminalBackspaceKey}
                       highlights={options.terminalHighlights}
+                      broadcastTo={broadcastIds?.includes(session.id) ? broadcastIds.filter((id) => id !== session.id) : noBroadcast}
                       onCommandDone={handleCommandDone}
                       recordingDirectory={options.terminalRecordingDirectory}
                       focusVersion={terminalFocusVersion}

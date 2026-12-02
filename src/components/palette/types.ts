@@ -60,6 +60,8 @@ export type Session = {
   notifyWhenDone?: boolean;
   /** The watched command finished while the tab was in the background (shown until it is opened). */
   isDone?: boolean;
+  /** Show Timestamps (tab menu): the time each line of output began, left of the text. */
+  showTimestamps?: boolean;
   /** The shell runs in this tmux / screen session on the server (protected session). */
   protection?: SessionProtection;
   /** Start protected (Protect new sessions was on when the tab opened). */

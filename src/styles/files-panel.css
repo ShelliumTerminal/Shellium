@@ -1361,3 +1361,191 @@
 .shellium-shell .md-dialog.ft-modal-dialog:focus {
   outline: none;
 }
+
+/* ---------------------------------------------------------------- built-in editor (FileEditor.tsx)
+   A remote file open in a tab after SFTP. CodeMirror's own colors come from the theme in the
+   component; this is the frame: path / save bar, the editor, the status line. */
+
+.shellium-shell .ft-tab-file .ft-tab-main {
+  max-width: 220px;
+}
+
+.shellium-shell .ft-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shellium-shell .ft-tab-dirty {
+  color: var(--ui-warn);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.shellium-shell .fe-panel {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ui-surface-1);
+  color: var(--ui-text);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-fs);
+}
+
+.shellium-shell .fe-panel[hidden] {
+  display: none;
+}
+
+.shellium-shell .fe-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px 4px 14px;
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.shellium-shell .fe-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-strong);
+  font-size: var(--ui-fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.shellium-shell .fe-state {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-text-muted);
+  font-size: var(--ui-fs-sm);
+  white-space: nowrap;
+}
+
+.shellium-shell .fe-state-saved {
+  color: var(--ui-ok);
+}
+
+.shellium-shell .fe-state-error,
+.shellium-shell .fe-state-conflict {
+  color: var(--ui-danger);
+}
+
+.shellium-shell .fe-bar .sh-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.shellium-shell .fe-spin {
+  animation: fe-spin 0.9s linear infinite;
+}
+
+@keyframes fe-spin {
+  to { transform: rotate(360deg); }
+}
+
+.shellium-shell .fe-host {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* index.css forces the default cursor everywhere: text needs its caret back */
+.shellium-shell .fe-host .cm-content,
+.shellium-shell .fe-host .cm-content * {
+  cursor: text !important;
+}
+
+.shellium-shell .fe-host .cm-panels input,
+.shellium-shell .fe-host .cm-panels button,
+.shellium-shell .fe-host .cm-panels label {
+  font-family: var(--ui-sans);
+  font-size: var(--ui-fs-sm);
+}
+
+.shellium-shell .fe-host .cm-panels input[type="text"],
+.shellium-shell .fe-host .cm-panels .cm-textfield {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-1);
+  color: var(--ui-text-strong);
+}
+
+.shellium-shell .fe-host .cm-panels .cm-button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-3);
+  background-image: none;
+  color: var(--ui-text);
+}
+
+.shellium-shell .fe-host .cm-panels button[name="close"] {
+  color: var(--ui-text-muted);
+}
+
+.shellium-shell .fe-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  height: 28px;
+  padding: 0 10px 0 14px;
+  border-top: 1px solid var(--ui-border);
+  background: var(--ui-surface-2);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-fs-xs);
+}
+
+.shellium-shell .fe-status-spacer {
+  flex: 1;
+}
+
+.shellium-shell .fe-warn {
+  color: var(--ui-warn);
+}
+
+.shellium-shell .fe-select {
+  /* as wide as the chosen option, not the longest one */
+  field-sizing: content;
+  width: auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-text-muted);
+  font-family: inherit;
+  font-size: var(--ui-fs-xs);
+}
+
+.shellium-shell .fe-select:hover,
+.shellium-shell .fe-select:focus {
+  border-color: var(--ui-border);
+  background: var(--ui-surface-1);
+  color: var(--ui-text-strong);
+}
+
+.shellium-shell .fe-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}

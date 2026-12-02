@@ -55,7 +55,7 @@ const optionsCategories: Array<{ value: OptionsCategory; label: string; descript
 const resettableOptions: Record<OptionsCategory, Array<keyof AppOptions>> = {
   general: ["openDuplicateSessions", "replaceClosedTab","sftpAutoResume", "startupAnimation"],
   appearance: ["theme", "uiScale", "uiFontSize"],
-  terminal: ["terminalAppearance", "terminalSchemeId", "terminalScrollback", "terminalScrollOnOutput", "terminalKeepFullScreenOutput", "terminalBackspaceKey", "terminalSelectionStyle", "terminalWordDelimiters", "terminalHighlights", "terminalTabPosition", "terminalTabSize", "antiIdle", "keepaliveCountMax"],
+  terminal: ["terminalAppearance", "terminalSchemeId", "terminalScrollback", "terminalScrollOnOutput", "terminalKeepFullScreenOutput", "terminalTimestamps", "broadcastScope", "terminalBackspaceKey", "terminalSelectionStyle", "terminalWordDelimiters", "terminalHighlights", "terminalTabPosition", "terminalTabSize", "antiIdle", "keepaliveCountMax"],
   environments: [],
   x11: ["x11ServerMode", "x11ExecutablePath"],
   scriptButtons: ["scriptButtonBarPosition", "scriptButtonBarSize"],
@@ -524,6 +524,53 @@ export default function OptionsView({
                         }))
                       }
                     />
+                  </span>
+                </label>
+                <label className="op-row">
+                  <span className="op-row-text">
+                    <strong>Show timestamps in new tabs</strong>
+                    <span>
+                      The time each line of output began, left of the text. Any tab can switch it on or off from its
+                      menu (Show Timestamps); a saved transcript then has the times too.
+                    </span>
+                  </span>
+                  <span className="op-row-control">
+                    <input
+                      className="sh-switch"
+                      type="checkbox"
+                      role="switch"
+                      checked={draft.terminalTimestamps}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          terminalTimestamps: event.target.checked,
+                        }))
+                      }
+                    />
+                  </span>
+                </label>
+                <label className="op-row">
+                  <span className="op-row-text">
+                    <strong>Broadcast sends to</strong>
+                    <span>
+                      Which sessions Broadcast (toolbar) offers: the panes of the current tab, or every open session in
+                      any tab. You still tick the sessions each time; Production ones need an extra confirmation.
+                    </span>
+                  </span>
+                  <span className="op-row-control">
+                    <select
+                      className="op-select"
+                      value={draft.broadcastScope}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          broadcastScope: event.target.value === "all" ? "all" : "panes",
+                        }))
+                      }
+                    >
+                      <option value="panes">Panes of the current tab</option>
+                      <option value="all">All open sessions</option>
+                    </select>
                   </span>
                 </label>
                 <label className="op-row">

@@ -1,7 +1,7 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Suspense, forwardRef, lazy, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { xtermTheme } from "../common/terminalSchemeModel";
 import type { TerminalScheme } from "../common/terminalSchemeModel";
-import { ChevronDown, ChevronUp, ClipboardPaste, FolderOpen, Search, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ClipboardPaste, FileText, FolderOpen, Search, SquareTerminal, X } from "lucide-react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -13,6 +13,11 @@ import "@xterm/xterm/css/xterm.css";
 import type { Session } from "../palette/types";
 import "./terminal.css";
 import SftpBrowser from "../files/SftpBrowser";
+// the built-in editor (CodeMirror) loads when a file is first opened, not at start
+const FileEditor = lazy(() => import("../files/FileEditor"));
+import { withSftpConnection } from "../files/sftpConnection";
+import { askConfirm } from "../../app/confirmDialog";
+import type { SftpEditDocument } from "../../shellium-env";
 import { useAntiIdleDefaults } from "../common/AntiIdleFields";
 import { resolveConnectionKeepalive } from "../common/antiIdleModel";
 import type { SftpActivity } from "../files/SftpBrowser";
@@ -32,6 +37,9 @@ import type { SelectionRows, SelectionSpan } from "./terminalSelection";
 import { compileHighlightRules, findHighlights, highlightColorHex } from "./terminalHighlights";
 import type { HighlightOptions } from "./terminalHighlights";
 import type { SessionProtection } from "../palette/types";
+import { createTimestampTracker, formatTimestamp } from "./terminalTimestamps";
+import type { TimestampTracker } from "./terminalTimestamps";
+import { createCommandMarks, findCommandRow } from "./terminalCommandMarks";
 
 export type TerminalFontStyle = "regular" | "italic" | "bold" | "boldItalic";
 
@@ -92,6 +100,8 @@ type TerminalPaneProps = {
   backspaceKey: TerminalBackspaceKey;
   /** Highlight rules for new output (Options > Terminal), the same for every session. */
   highlights: HighlightOptions;
+  /** Broadcast: the other sessions that get what is typed or pasted here (empty: none). */
+  broadcastTo: string[];
   /** The command running now (or the next one) finished: its prompt is back (Notify When Done). */
   onCommandDone(sessionId: string, info: { command: string; durationMs: number }): void;
   recordingDirectory: string;
@@ -115,6 +125,24 @@ type TerminalPaneProps = {
 type TerminalSelectionPoint = {
   row: number;
   column: number;
+};
+
+/** A time in the Show Timestamps column, next to its row. `repeat`: the same time as the row above. */
+type TimestampLabel = {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  text: string;
+  repeat: boolean;
+};
+
+/** A remote file open in the built-in editor (FileEditor), shown as a tab after SFTP. */
+type EditorTab = {
+  id: string;
+  remotePath: string;
+  document: SftpEditDocument;
+  dirty: boolean;
 };
 
 type TerminalSelectionRect = {
@@ -169,6 +197,23 @@ function clampSftpCloseConfirmFrame(frame: SftpCloseConfirmFrame): SftpCloseConf
   };
 }
 
+/**
+ * The character set for a file that is not UTF-8: the host's terminal set when it has one, else a
+ * guess from the system language (Turkish servers mostly use ISO-8859-9).
+ */
+function editFallbackEncoding(session: Session) {
+  const hostEncoding = session.host.terminal?.encoding;
+  if (hostEncoding && hostEncoding !== "utf-8") {
+    return hostEncoding;
+  }
+  return navigator.language.toLowerCase().startsWith("tr") ? "iso-8859-9" : "utf-8";
+}
+
+/** Width of the Show Timestamps column ("00:00:00" in the terminal font, a bit smaller). */
+function timestampColumnWidth(fontSize: number) {
+  return Math.ceil(Math.max(9, fontSize - 2) * 0.62 * 8) + 2;
+}
+
 function getTerminalFontWeight(fontStyle: TerminalFontStyle) {
   return fontStyle === "bold" || fontStyle === "boldItalic" ? "bold" : "normal";
 }
@@ -199,7 +244,7 @@ const RECONNECT_HINT = "\x1b[2mPress Enter to reconnect.\x1b[22m";
 const BRACKETED_PASTE_START = "\x1b[200~";
 const BRACKETED_PASTE_END = "\x1b[201~";
 
-const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function TerminalPane({ session, isActive, uiScale, terminalAppearance, terminalScheme, scrollback, selectionStyle, wordDelimiters, scrollOnOutput, keepFullScreenOutput, backspaceKey, highlights, onCommandDone, recordingDirectory, focusVersion, isInteractionBlocked, reconnectToken = 0, onStatusChange, onActivity, onBell, onNotice, onSftpTransferActivityChange, onTranscriptRecordingActivityChange, onCloseSession, onProtectionChange, onReconnectingChange, pasteDialogBounds: storedPasteDialogBounds, onPasteDialogBoundsChange }, ref) {
+const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function TerminalPane({ session, isActive, uiScale, terminalAppearance, terminalScheme, scrollback, selectionStyle, wordDelimiters, scrollOnOutput, keepFullScreenOutput, backspaceKey, highlights, broadcastTo, onCommandDone, recordingDirectory, focusVersion, isInteractionBlocked, reconnectToken = 0, onStatusChange, onActivity, onBell, onNotice, onSftpTransferActivityChange, onTranscriptRecordingActivityChange, onCloseSession, onProtectionChange, onReconnectingChange, pasteDialogBounds: storedPasteDialogBounds, onPasteDialogBoundsChange }, ref) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const reconnectRef = useRef<(() => void) | null>(null);
@@ -244,12 +289,21 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   backspaceKeyRef.current = backspaceKey;
   const highlightsRef = useRef(highlights);
   highlightsRef.current = highlights;
+  const broadcastToRef = useRef(broadcastTo);
+  broadcastToRef.current = broadcastTo;
   const rescanHighlightsRef = useRef<(() => void) | null>(null);
   const notifyWhenDoneRef = useRef(Boolean(session.notifyWhenDone));
   notifyWhenDoneRef.current = Boolean(session.notifyWhenDone);
   const onCommandDoneRef = useRef(onCommandDone);
   onCommandDoneRef.current = onCommandDone;
   const commandWatchRef = useRef<{ noteInput(text: string): void; beginScript(): void; endScript(): void } | null>(null);
+  const showTimestamps = Boolean(session.showTimestamps);
+  const showTimestampsRef = useRef(showTimestamps);
+  showTimestampsRef.current = showTimestamps;
+  const timestampsRef = useRef<TimestampTracker | null>(null);
+  const refreshTimestampsRef = useRef<() => void>(() => undefined);
+  const [timestampLabels, setTimestampLabels] = useState<TimestampLabel[]>([]);
+  const [jumpFlash, setJumpFlash] = useState<{ top: number; left: number; width: number; height: number; key: number } | null>(null);
   const findPanelRef = useRef<HTMLFormElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const terminalFindRef = useRef<TerminalFind | null>(null);
@@ -270,7 +324,11 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   const [isTranscriptRecordingStarting, setIsTranscriptRecordingStarting] = useState(false);
   const [transcriptRecordingPath, setTranscriptRecordingPath] = useState("");
   const [isSftpOpen, setIsSftpOpen] = useState(false);
-  const [activeTerminalView, setActiveTerminalView] = useState<"terminal" | "sftp">("terminal");
+  // "terminal", "sftp", or the id of a file open in the built-in editor (a tab after SFTP)
+  const [activeTerminalView, setActiveTerminalView] = useState<string>("terminal");
+  const [editorTabs, setEditorTabs] = useState<EditorTab[]>([]);
+  const editorTabsRef = useRef(editorTabs);
+  editorTabsRef.current = editorTabs;
   const activeTerminalViewRef = useRef(activeTerminalView);
   activeTerminalViewRef.current = activeTerminalView;
   const [pendingSftpCloseConfirm, setPendingSftpCloseConfirm] = useState(false);
@@ -279,6 +337,8 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   const [sftpReveal, setSftpReveal] = useState<{ path: string; seq: number } | null>(null);
   const onBellRef = useRef(onBell);
   onBellRef.current = onBell;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
   const sftpForwardedActivityRef = useRef<SftpActivity>({ active: false });
   const pendingPasteRef = useRef<string | null>(pendingPaste);
   const antiIdleDefaults = useAntiIdleDefaults();
@@ -390,9 +450,17 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     }
 
     const lines: string[] = [];
+    // with Show Timestamps on, each line starts with the time it began, as on screen
+    const timestamps = showTimestampsRef.current ? timestampsRef.current : null;
 
     for (let line = 0; line < terminal.buffer.active.length; line += 1) {
-      lines.push(terminal.buffer.active.getLine(line)?.translateToString(true) ?? "");
+      const text = terminal.buffer.active.getLine(line)?.translateToString(true) ?? "";
+      if (!timestamps) {
+        lines.push(text);
+        continue;
+      }
+      const time = timestamps.timeAt(line);
+      lines.push(text ? (time === null ? "           " : `[${formatTimestamp(time)}] `) + text : "");
     }
 
     while (lines.length > 0 && lines[lines.length - 1].trim().length === 0) {
@@ -526,6 +594,16 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     findInputRef.current?.focus({ preventScroll: true });
   };
 
+  /** Input for the server: also to the other sessions of a running broadcast. */
+  const sendInput = (text: string) => {
+    window.shellium?.terminal.write(session.id, text);
+    for (const targetId of broadcastToRef.current) {
+      window.shellium?.terminal.write(targetId, text);
+    }
+  };
+  const sendInputRef = useRef(sendInput);
+  sendInputRef.current = sendInput;
+
   const writeToTerminal = (text: string) => {
     if (!text) {
       return;
@@ -533,7 +611,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
 
     terminalRef.current?.scrollToBottom();
     commandWatchRef.current?.noteInput(text);
-    window.shellium?.terminal.write(session.id, text);
+    sendInput(text);
   };
 
   const handleSftpActivityChange = useCallback((activity: SftpActivity) => {
@@ -552,6 +630,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     window.shellium?.sftp.disconnect(session.id).catch(() => undefined);
     setIsSftpOpen(false);
     setActiveTerminalView("terminal");
+    setEditorTabs([]);
     setSftpActivity({ active: false });
     sftpForwardedActivityRef.current = { active: false };
     onSftpTransferActivityChange(session.id, { active: false });
@@ -578,8 +657,88 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     setSftpReveal((current) => ({ path: link.text, seq: (current?.seq ?? 0) + 1 }));
   };
 
+  // Built-in editor: open a file in a tab (or show its tab), close it, load it again from the server.
+  const openEditor = (remotePath: string) => {
+    const open = editorTabsRef.current.find((tab) => tab.remotePath === remotePath);
+    if (open) {
+      setActiveTerminalView(open.id);
+      return Promise.resolve();
+    }
+    const api = window.shellium?.sftp;
+    if (!api) {
+      return Promise.resolve();
+    }
+    return withSftpConnection(session, () => api.editOpen(session.id, remotePath, editFallbackEncoding(session)))
+      .then(({ edit, document }) => {
+        setEditorTabs((current) => current.some((tab) => tab.id === edit.id) ? current : [...current, { id: edit.id, remotePath, document, dirty: false }]);
+        setActiveTerminalView(edit.id);
+      });
+  };
+
+  const confirmDiscard = (tab: EditorTab, action: string) => !tab.dirty ? Promise.resolve(true) : askConfirm({
+    title: `${action} without saving?`,
+    body: `${tab.remotePath} has changes that are not saved on the server. They will be lost.`,
+    confirmLabel: action,
+    tone: "danger",
+  });
+
+  const closeEditor = (editId: string) => {
+    const tab = editorTabsRef.current.find((item) => item.id === editId);
+    if (!tab) {
+      return;
+    }
+    void confirmDiscard(tab, "Close").then((confirmed) => {
+      if (!confirmed) {
+        return;
+      }
+      window.shellium?.sftp.editStop(editId).catch(() => undefined);
+      setEditorTabs((current) => current.filter((item) => item.id !== editId));
+      setActiveTerminalView((current) => (current === editId ? "sftp" : current));
+    });
+  };
+
+  const reloadEditor = useCallback((editId: string) => {
+    const tab = editorTabsRef.current.find((item) => item.id === editId);
+    const api = window.shellium?.sftp;
+    if (!tab || !api) {
+      return;
+    }
+    void confirmDiscard(tab, "Reload").then(async (confirmed) => {
+      if (!confirmed) {
+        return;
+      }
+      await api.editStop(editId).catch(() => undefined);
+      try {
+        const { edit, document } = await withSftpConnection(session, () => api.editOpen(session.id, tab.remotePath, editFallbackEncoding(session)));
+        setEditorTabs((current) => current.map((item) => (item.id === editId ? { id: edit.id, remotePath: tab.remotePath, document, dirty: false } : item)));
+        setActiveTerminalView((current) => (current === editId ? edit.id : current));
+      } catch (error) {
+        setEditorTabs((current) => current.filter((item) => item.id !== editId));
+        setActiveTerminalView("sftp");
+        onNoticeRef.current(session.id, `Could not open ${tab.remotePath}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+    // confirmDiscard only reads its argument
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  const handleEditorDirtyChange = useCallback((editId: string, dirty: boolean) => {
+    setEditorTabs((current) => current.map((tab) => (tab.id === editId && tab.dirty !== dirty ? { ...tab, dirty } : tab)));
+  }, []);
+
+  // The main process ended an edit (SFTP closed, session ended): its tab goes too.
+  useEffect(() => window.shellium?.sftp.onEdit((edit) => {
+    if (edit.status === "closed" && editorTabsRef.current.some((tab) => tab.id === edit.id)) {
+      setEditorTabs((current) => current.filter((tab) => tab.id !== edit.id));
+      setActiveTerminalView((current) => (current === edit.id ? "sftp" : current));
+    }
+  }), []);
+
+  const unsavedEditorCount = editorTabs.filter((tab) => tab.dirty).length;
+  const unsavedEdits = (sftpActivity.unsavedEdits ?? 0) + unsavedEditorCount;
+
   const requestCloseSftpPanel = () => {
-    if (sftpActivity.active || sftpActivity.unsavedEdits) {
+    if (sftpActivity.active || unsavedEdits) {
       setSftpCloseConfirmFrame(createDefaultSftpCloseConfirmFrame());
       setPendingSftpCloseConfirm(true);
       return;
@@ -626,10 +785,10 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   };
 
   const getActiveSftpTransferCloseMessage = () => {
-    if (!sftpActivity.active && sftpActivity.unsavedEdits) {
-      return sftpActivity.unsavedEdits === 1
-        ? "A file you edited has changes that are not uploaded. Closing this view deletes the local copy. Are you sure?"
-        : `${sftpActivity.unsavedEdits} files you edited have changes that are not uploaded. Closing this view deletes the local copies. Are you sure?`;
+    if (!sftpActivity.active && unsavedEdits) {
+      return unsavedEdits === 1
+        ? "A file you edited has changes that are not uploaded. Closing SFTP throws them away. Are you sure?"
+        : `${unsavedEdits} files you edited have changes that are not uploaded. Closing SFTP throws them away. Are you sure?`;
     }
 
     if (sftpActivity.direction === "upload") {
@@ -962,7 +1121,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       }
 
       noteCommandInput(normalized);
-      window.shellium?.terminal.write(session.id, normalized);
+      sendInputRef.current(normalized);
     };
 
     const writeTerminalInput = (text: string) => {
@@ -983,7 +1142,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       }
 
       noteCommandInput(text);
-      window.shellium?.terminal.write(session.id, text);
+      sendInputRef.current(text);
     };
 
     const pasteFromClipboard = () => {
@@ -1005,6 +1164,24 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         || (event.shiftKey && !modifier && !event.altKey && event.key === "Insert");
       // Ctrl+F stays the remote side's (bash forward-char, less / vim page down), as in SecureCRT.
       const isFind = modifier && event.shiftKey && !event.altKey && key === "f";
+      // Ctrl+Up / Ctrl+Down (Cmd on a Mac): to the previous / next command typed at a prompt. While a
+      // full-screen program runs (vim, less, mc) the keys are its own.
+      const jumpModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      const isJump = jumpModifier && !event.shiftKey && !event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown");
+      // Ctrl+Shift+A: select and copy the output of that command (or of the last one)
+      const isSelectOutput = modifier && event.shiftKey && !event.altKey && key === "a";
+
+      if (isJump && !isFullScreenProgram(terminal)) {
+        event.preventDefault();
+        jumpToCommand(event.key === "ArrowUp" ? "up" : "down");
+        return false;
+      }
+
+      if (isSelectOutput) {
+        event.preventDefault();
+        selectCommandOutput();
+        return false;
+      }
 
       // Returning false only stops xterm; the browser would still run its own default for the key.
       // For Shift+Insert / Ctrl+Shift+V that is a native paste into xterm's textarea, whose "paste"
@@ -1533,9 +1710,12 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     // questions) belong to it, unless they are typed at a prompt (sqlplus started from bash).
     type RunningCommand = { prompt: string; command: string; marker: IMarker; startedAt: number };
     let runningCommand: RunningCommand | null = null;
+    const commandMarks = createCommandMarks(terminal);
     let commandPrompt: string | null = null;
     let commandFirstRow = 0;
     let awaitingFirstKey = true;
+    // something besides Enter was typed since the first key: a command, not an empty line
+    let commandTyped = false;
     let scriptPrompt: string | null = null;
     let scriptStartedAt = 0;
 
@@ -1565,6 +1745,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         commandPrompt = textBeforeCursor();
         commandFirstRow = cursorRowNow();
         awaitingFirstKey = false;
+        commandTyped = false;
       }
       if (text.includes("\x03")) {
         // Ctrl+C: the typed line is dropped and a new prompt follows
@@ -1572,8 +1753,16 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         commandPrompt = null;
         return;
       }
-      if (/[\r\n]/.test(text)) {
+      const lineEnd = text.search(/[\r\n]/);
+      if ((lineEnd < 0 ? text : text.slice(0, lineEnd)).length > 0) {
+        commandTyped = true;
+      }
+      if (lineEnd >= 0) {
         if (commandPrompt !== null) {
+          // a command entered at a prompt: Ctrl+Up / Ctrl+Down stop here (not a password, not vim)
+          if (commandTyped && looksLikePrompt(commandPrompt) && !isFullScreenProgram(terminal)) {
+            commandMarks.add(commandFirstRow);
+          }
           startCommand(commandPrompt, commandFirstRow, Date.now());
         }
         awaitingFirstKey = true;
@@ -1622,6 +1811,9 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       beginScript: () => {
         scriptPrompt = textBeforeCursor();
         scriptStartedAt = Date.now();
+        if (looksLikePrompt(scriptPrompt) && !isFullScreenProgram(terminal)) {
+          commandMarks.add(cursorRowNow());
+        }
       },
       endScript: () => {
         const prompt = scriptPrompt;
@@ -1634,6 +1826,159 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         }
       },
     };
+
+    // Where the terminal's cells are, relative to the viewport shell (the overlays' parent).
+    const getScreenGeometry = () => {
+      const screen = container.querySelector<HTMLElement>(".xterm-screen");
+      const shell = container.parentElement;
+      if (!screen || !shell || terminal.rows === 0) {
+        return null;
+      }
+      const screenRect = screen.getBoundingClientRect();
+      const shellRect = shell.getBoundingClientRect();
+      const cellHeight = screenRect.height / terminal.rows;
+      if (!Number.isFinite(cellHeight) || cellHeight <= 0) {
+        return null;
+      }
+      return { top: screenRect.top - shellRect.top, left: screenRect.left - shellRect.left, width: screenRect.width, cellHeight };
+    };
+
+    // Jumping between commands (terminalCommandMarks.ts). The view puts the command on its top row
+    // and flashes it. The next Ctrl+Up goes on from there while the view has not been moved since.
+    let jump: { row: number; viewportY: number } | null = null;
+    let jumpFlashKey = 0;
+    const flashRow = (row: number) => {
+      const geometry = getScreenGeometry();
+      const screenRow = row - terminal.buffer.active.viewportY;
+      if (!geometry || screenRow < 0 || screenRow >= terminal.rows) {
+        return;
+      }
+      jumpFlashKey += 1;
+      setJumpFlash({ top: geometry.top + screenRow * geometry.cellHeight, left: geometry.left, width: geometry.width, height: geometry.cellHeight, key: jumpFlashKey });
+    };
+    const currentJumpRow = (rows: number[]) =>
+      jump && terminal.buffer.active.viewportY === jump.viewportY && rows.includes(jump.row) ? jump.row : null;
+
+    const jumpToCommand = (direction: "up" | "down") => {
+      const buffer = terminal.buffer.active;
+      const rows = commandMarks.rows();
+      const from = currentJumpRow(rows);
+      if (from === null && direction === "down" && buffer.viewportY >= buffer.baseY) {
+        return;   // already at the bottom
+      }
+      // without a jump to go on from: up from below the view, down from its top
+      const target = findCommandRow(rows, from ?? (direction === "up" ? buffer.viewportY + terminal.rows : buffer.viewportY), direction);
+      if (target === null) {
+        if (direction === "down") {
+          jump = null;
+          terminal.scrollToBottom();
+        }
+        return;
+      }
+      terminal.scrollToLine(target);
+      jump = { row: target, viewportY: terminal.buffer.active.viewportY };
+      flashRow(target);
+    };
+
+    // Ctrl+Shift+A: the output of the command jumped to (else the latest one with output) is selected
+    // and copied - from the row after the command to the row before the next command or the prompt.
+    const selectCommandOutput = () => {
+      const buffer = terminal.buffer.active;
+      const rows = commandMarks.rows();
+      const cursorRow = cursorRowNow();
+      const outputOf = (commandRow: number) => {
+        let start = commandRow;
+        while (start + 1 < buffer.length && buffer.getLine(start + 1)?.isWrapped) {
+          start += 1;
+        }
+        start += 1;
+        const nextCommand = findCommandRow(rows, commandRow, "down");
+        let end = nextCommand !== null ? nextCommand - 1 : looksLikePrompt(textBeforeCursor()) ? cursorRow - 1 : cursorRow;
+        while (end >= start && !getLineText(end).trim()) {
+          end -= 1;
+        }
+        return end >= start ? { start, end } : null;
+      };
+
+      let commandRow = currentJumpRow(rows);
+      let range = commandRow !== null ? outputOf(commandRow) : null;
+      if (commandRow === null) {
+        // the latest command that printed something (the one typed at the prompt now has none yet)
+        for (let index = rows.length - 1; index >= 0 && !range; index -= 1) {
+          if (rows[index] <= cursorRow) {
+            commandRow = rows[index];
+            range = outputOf(commandRow);
+          }
+        }
+      }
+      if (commandRow === null) {
+        onNoticeRef.current(session.id, "No command to select the output of yet");
+        return;
+      }
+      if (!range) {
+        onNoticeRef.current(session.id, "That command printed nothing");
+        return;
+      }
+      customSelectionRef.current = { anchor: { row: range.start, column: 0 }, focus: { row: range.end, column: getLineTextLength(range.end) } };
+      pinCustomSelection();
+      syncCustomSelectionRects();
+      copySelectionToClipboard();
+      const lineCount = range.end - range.start + 1;
+      onNoticeRef.current(session.id, `Output copied (${lineCount} line${lineCount === 1 ? "" : "s"})`);
+    };
+
+    // Show Timestamps (tab menu): the time each line began, in a column left of the text. Times are
+    // recorded all along; the labels are only built while the column is shown, once a frame.
+    const timestamps = createTimestampTracker(terminal);
+    timestampsRef.current = timestamps;
+    let timestampFrame: number | null = null;
+    const buildTimestampLabels = () => {
+      timestampFrame = null;
+      const geometry = getScreenGeometry();
+      if (!showTimestampsRef.current || !geometry) {
+        setTimestampLabels((current) => (current.length === 0 ? current : []));
+        return;
+      }
+      const buffer = terminal.buffer.active;
+      const labelWidth = timestampColumnWidth(terminal.options.fontSize ?? 14);
+      const labels: TimestampLabel[] = [];
+      let previous = "";
+      for (let screenRow = 0; screenRow < terminal.rows; screenRow += 1) {
+        const time = buffer.type === "normal" ? timestamps.timeAt(buffer.viewportY + screenRow) : null;
+        if (time === null) {
+          continue;
+        }
+        const text = formatTimestamp(time);
+        labels.push({
+          top: geometry.top + screenRow * geometry.cellHeight,
+          left: geometry.left - labelWidth - 8,
+          width: labelWidth,
+          height: geometry.cellHeight,
+          text,
+          repeat: text === previous,
+        });
+        previous = text;
+      }
+      setTimestampLabels(labels);
+    };
+    const refreshTimestamps = () => {
+      if (timestampFrame === null) {
+        timestampFrame = window.requestAnimationFrame(buildTimestampLabels);
+      }
+    };
+    refreshTimestampsRef.current = refreshTimestamps;
+    const timestampWriteDisposable = terminal.onWriteParsed(() => {
+      timestamps.update();
+      if (showTimestampsRef.current) {
+        refreshTimestamps();
+      }
+    });
+    const timestampScrollDisposable = terminal.onScroll(() => {
+      if (showTimestampsRef.current) {
+        refreshTimestamps();
+      }
+    });
+    const timestampResizeDisposable = terminal.onResize(refreshTimestamps);
     container.addEventListener("wheel", measureUserScrollBack, { capture: true, passive: true });
     container.addEventListener("keydown", measureUserScrollBack, true);
     document.addEventListener("pointermove", measureOnPointer, true);
@@ -2059,6 +2404,16 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       highlightDisposable.dispose();
       commandDoneDisposable.dispose();
       runningCommand?.marker.dispose();
+      commandMarks.dispose();
+      timestampWriteDisposable.dispose();
+      timestampScrollDisposable.dispose();
+      timestampResizeDisposable.dispose();
+      if (timestampFrame !== null) {
+        window.cancelAnimationFrame(timestampFrame);
+      }
+      timestamps.dispose();
+      timestampsRef.current = null;
+      refreshTimestampsRef.current = () => undefined;
       commandWatchRef.current = null;
       if (highlightFrame !== null) {
         window.cancelAnimationFrame(highlightFrame);
@@ -2145,6 +2500,12 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     }
   }, [terminalScheme]);
   useEffect(() => {
+    // the column takes room on the left: the terminal gets narrower (ResizeObserver), then labels follow
+    refreshTimestampsRef.current();
+    const frame = window.requestAnimationFrame(() => refreshTimestampsRef.current());
+    return () => window.cancelAnimationFrame(frame);
+  }, [showTimestamps, terminalAppearance.fontSize]);
+  useEffect(() => {
     rescanHighlightsRef.current?.();
   }, [highlights, terminalScheme]);
   useEffect(() => {
@@ -2161,7 +2522,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     });
 
     // Not while the SFTP view is shown: keys typed there would land in the hidden terminal.
-    if (activeTerminalViewRef.current !== "sftp") {
+    if (activeTerminalViewRef.current === "terminal") {
       terminal?.focus();
     }
 
@@ -2175,7 +2536,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
 
   return (
     <div
-      className={"terminal-pane" + (isSftpOpen ? " terminal-pane-sftp-tabs" : "") + (isSftpOpen && activeTerminalView === "sftp" ? " ft-mode" : "")}
+      className={"terminal-pane" + (isSftpOpen ? " terminal-pane-sftp-tabs" : "") + (isSftpOpen && activeTerminalView !== "terminal" ? " ft-mode" : "")}
       aria-label={`${session.host.name} terminal`}
       style={{ "--sh-terminal-bg": terminalScheme.background, "--sh-term-selection": terminalScheme.selection } as CSSProperties}
     >
@@ -2199,9 +2560,27 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               <X aria-hidden="true" size={12} />
             </button>
           </div>
+          {editorTabs.map((tab) => {
+            const name = tab.remotePath.split("/").pop() || tab.remotePath;
+            return (
+              <div key={tab.id} className={"ft-tab ft-tab-file" + (activeTerminalView === tab.id ? " active" : "") + (tab.dirty ? " is-dirty" : "")}>
+                <button type="button" className="ft-tab-main" title={tab.remotePath} onClick={() => setActiveTerminalView(tab.id)}>
+                  <FileText aria-hidden="true" size={14} />
+                  <span className="ft-tab-name">{name}</span>
+                  {tab.dirty && <span className="ft-tab-dirty" aria-label="not saved">●</span>}
+                </button>
+                <button type="button" className="ft-tab-close" aria-label={`Close ${name}`} title="Close the file" onClick={() => closeEditor(tab.id)}>
+                  <X aria-hidden="true" size={12} />
+                </button>
+              </div>
+            );
+          })}
         </nav>
       )}
-      <div className={"terminal-viewport-shell" + (isSftpOpen && activeTerminalView !== "terminal" ? " terminal-viewport-shell-hidden" : "")}>
+      <div
+        className={"terminal-viewport-shell" + (isSftpOpen && activeTerminalView !== "terminal" ? " terminal-viewport-shell-hidden" : "") + (showTimestamps ? " terminal-has-stamps" : "")}
+        style={showTimestamps ? { "--sh-stamp-w": `${timestampColumnWidth(terminalAppearance.fontSize) + 10}px` } as CSSProperties : undefined}
+      >
         {activeTerminalView === "terminal" && (
           <div className="terminal-inline-actions" aria-label="Terminal actions">
             <button type="button" onClick={() => copySelectionRef.current()} disabled={isInteractionBlocked}>Copy</button>
@@ -2221,6 +2600,32 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
             onDismiss={protection.dismiss}
           />
         )}
+        {showTimestamps && timestampLabels.length > 0 && (
+          <div
+            className="terminal-stamps"
+            aria-hidden="true"
+            style={{ fontFamily: terminalFontStack(terminalAppearance.fontFamily), fontSize: Math.max(9, terminalAppearance.fontSize - 2), color: terminalScheme.foreground }}
+          >
+            {timestampLabels.map((label) => (
+              <span
+                key={label.top}
+                className={label.repeat ? "terminal-stamp-repeat" : undefined}
+                style={{ top: label.top, left: label.left, width: label.width, height: label.height, lineHeight: `${label.height}px` }}
+              >
+                {label.text}
+              </span>
+            ))}
+          </div>
+        )}
+        {jumpFlash && (
+          <span
+            key={jumpFlash.key}
+            className="terminal-jump-flash"
+            aria-hidden="true"
+            style={{ top: jumpFlash.top, left: jumpFlash.left, width: jumpFlash.width, height: jumpFlash.height }}
+            onAnimationEnd={() => setJumpFlash(null)}
+          />
+        )}
         {customSelectionRects.length > 0 && (
           <div className={`terminal-custom-selection terminal-selection-${selectionStyle}`} aria-hidden="true">
             {customSelectionRects.map((rect, index) => (
@@ -2233,7 +2638,23 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
         )}
       </div>
       {isSftpOpen && (
-        <SftpBrowser session={session} hidden={activeTerminalView !== "sftp"} onActivityChange={handleSftpActivityChange} reveal={sftpReveal} />
+        <SftpBrowser session={session} hidden={activeTerminalView !== "sftp"} onActivityChange={handleSftpActivityChange} reveal={sftpReveal} onOpenEditor={openEditor} />
+      )}
+      {isSftpOpen && editorTabs.length > 0 && (
+        <Suspense fallback={null}>
+          {editorTabs.map((tab) => (
+        <FileEditor
+          key={tab.id}
+          session={session}
+          editId={tab.id}
+          remotePath={tab.remotePath}
+          document={tab.document}
+          hidden={activeTerminalView !== tab.id}
+          onDirtyChange={handleEditorDirtyChange}
+          onReload={reloadEditor}
+        />
+          ))}
+        </Suspense>
       )}
       {pendingSftpCloseConfirm && (
         <section className="md-overlay md-overlay-sftp" aria-label="SFTP close confirmation">
@@ -2377,7 +2798,11 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
               </span>
               <div className="md-title">
                 <h2 id="paste-confirm-title">Paste {countPasteLines(pendingPaste)} line{countPasteLines(pendingPaste) === 1 ? "" : "s"}?</h2>
-                <p>Each line is sent to the session as if typed. Review or edit before pasting.</p>
+                <p>
+                  {broadcastTo.length > 0
+                    ? `Broadcast: each line goes to this session and ${broadcastTo.length} other${broadcastTo.length === 1 ? "" : "s"} as if typed. Review or edit before pasting.`
+                    : "Each line is sent to the session as if typed. Review or edit before pasting."}
+                </p>
               </div>
               <button type="button" className="md-close" aria-label="Close" onClick={handleCancelPaste}>
                 <X size={16} />

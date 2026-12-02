@@ -20,6 +20,8 @@ export type TerminalTabPosition = "top" | "left" | "right";
 /** "inverse": selected cells swap to inverted colors; "highlight": a tinted layer. */
 export type TerminalSelectionStyle = "inverse" | "highlight";
 export type TerminalBackspaceKey = BackspaceKey;
+/** Which sessions a broadcast may include: the panes of the current tab, or every open session. */
+export type BroadcastScope = "panes" | "all";
 
 export type AppOptions = {
   openDuplicateSessions: boolean;
@@ -46,6 +48,10 @@ export type AppOptions = {
    * what they showed stays on screen and in the scrollback after they exit (SecureCRT's behavior).
    */
   terminalKeepFullScreenOutput: boolean;
+  /** New tabs show the time each line of output began (Show Timestamps, tab menu). */
+  terminalTimestamps: boolean;
+  /** Broadcast (toolbar): offer the panes of the current tab, or every open session. */
+  broadcastScope: BroadcastScope;
   /** What the Backspace key sends: DEL (^?, Linux default) or ^H (some older Unix / AIX setups). */
   terminalBackspaceKey: TerminalBackspaceKey;
   /** Colors for matches in terminal output (ORA- errors, warnings...), the same for every session. */
@@ -137,6 +143,8 @@ export const defaultOptions: AppOptions = {
   terminalWordDelimiters: defaultWordDelimiters,
   terminalScrollOnOutput: true,
   terminalKeepFullScreenOutput: true,
+  terminalTimestamps: false,
+  broadcastScope: "panes",
   terminalBackspaceKey: "del",
   terminalHighlights: defaultHighlightOptions,
   terminalTabPosition: "top",
@@ -293,6 +301,8 @@ export function normalizeAppOptions(value: unknown): AppOptions {
     terminalHighlights: normalizeHighlightOptions(parsedOptions.terminalHighlights),
     terminalScrollOnOutput: typeof parsedOptions.terminalScrollOnOutput === "boolean" ? parsedOptions.terminalScrollOnOutput : defaultOptions.terminalScrollOnOutput,
     terminalKeepFullScreenOutput: typeof parsedOptions.terminalKeepFullScreenOutput === "boolean" ? parsedOptions.terminalKeepFullScreenOutput : defaultOptions.terminalKeepFullScreenOutput,
+    terminalTimestamps: typeof parsedOptions.terminalTimestamps === "boolean" ? parsedOptions.terminalTimestamps : defaultOptions.terminalTimestamps,
+    broadcastScope: parsedOptions.broadcastScope === "all" ? "all" : "panes",
     terminalBackspaceKey: parsedOptions.terminalBackspaceKey === "ctrl-h" ? "ctrl-h" : "del",
     terminalTabPosition: normalizeTerminalTabPosition(parsedOptions.terminalTabPosition),
     terminalTabSize: normalizeTerminalTabSize(parsedOptions.terminalTabSize),
