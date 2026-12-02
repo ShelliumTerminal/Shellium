@@ -7,6 +7,9 @@ features, PATCH for fixes. Every user-visible change is added under **Unreleased
 
 ## [Unreleased]
 
+## [2.9.2] - 2026-12-02
+
+
 ### Fixed
 - Dragging a tab into another one with three or more tabs open: while it is over the terminal, an
   "Into tab" bar lists the other tabs; point at one to show it and drop the dragged tab into it.
